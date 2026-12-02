@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.3.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.4.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.3.0";
+  var VERSION = "2.4.0";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -102,7 +102,16 @@
       position: "absolute", inset: "0", background: "#fff", display: "flex", flexDirection: "column", justifyContent: "center", gap: "16px",
       padding: "8% 12%", zIndex: "1", transition: "opacity .25s ease", pointerEvents: "none", boxSizing: "border-box",
     });
-    var bars = [["46%", "22px"], ["78%", "44px"], ["30%", "44px"]].map(function (d) {
+    // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
+    if (typeof w.opts.loaderHtml === "string") { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
+    // loader.sections: a row of that many step pills above the bars
+    var nSteps = w.opts.loader && w.opts.loader.style === "skeleton" ? Math.min(12, Number(w.opts.loader.sections) || 0) : 0;
+    if (nSteps && typeof w.opts.loaderHtml !== "string") {
+      var row = h("div", null, { display: "flex", gap: "8px" });
+      for (var si = 0; si < nSteps; si++) row.appendChild(h("i", null, { display: "block", flex: "1", height: "8px", borderRadius: "999px", background: "#cbd5e1", animation: "ffpulse 1.4s ease-in-out infinite" }));
+      ph.appendChild(row);
+    }
+    var bars = (typeof w.opts.loaderHtml === "string" ? [] : [["46%", "22px"], ["78%", "44px"], ["30%", "44px"]]).map(function (d) {
       var b = h("i", null, { display: "block", width: d[0], height: d[1], borderRadius: "8px", background: "#cbd5e1", animation: "ffpulse 1.4s ease-in-out infinite" });
       ph.appendChild(b);
       return b;
@@ -112,10 +121,11 @@
     w.hidePlaceholder = function () { if (gone) return; gone = true; ph.style.opacity = "0"; global.setTimeout(function () { ph.remove(); }, 300); };
     global.setTimeout(w.hidePlaceholder, 10000);
     themeFor(w, function (c) {
+      if (typeof w.opts.loaderHtml === "string") return;
       if (c.background) ph.style.background = c.background;
-      bars.forEach(function (b) { b.style.background = c.muted || c.border || c.text || "#cbd5e1"; b.style.opacity = ".3"; });
+      Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = c.muted || c.border || c.text || "#cbd5e1"; b.style.opacity = ".3"; });
       if (w.opts.transparent) ph.style.background = "transparent";
-      if (/^#[0-9a-f]{3,8}$/i.test(w.opts.loaderColor || "")) bars.forEach(function (b) { b.style.background = w.opts.loaderColor; });
+      if (/^#[0-9a-f]{3,8}$/i.test(w.opts.loaderColor || "")) Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = w.opts.loaderColor; });
     });
   }
 
@@ -198,6 +208,11 @@
     if (o.hideHeader) p.set("hideHeader", "1");
     if (o.hideFooter) p.set("hideFooter", "1");
     if (o.transparent) p.set("transparent", "1");
+    if (typeof o.padding === "number") p.set("padding", String(o.padding));
+    if (typeof o.maxWidth === "number") p.set("maxWidth", String(o.maxWidth));
+    if (o.errorDisplay === "host") p.set("errors", "host");
+    if (o.startAt) p.set("section", String(o.startAt)); // open on this section when its conditions pass
+    if (o.colorScheme) p.set("scheme", String(o.colorScheme)); // light | dark | auto
     if (extra && extra.close) p.set("close", "1");
     return u.toString();
   }
@@ -222,11 +237,21 @@
       handle: function (d) {
         var data = d.data || {};
         switch (d.type) {
-          case "ready": w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (o.onReady || noop)(data); break;
+          case "ready": w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); (o.onReady || noop)(data); break;
           case "resize":
             if (o.autoResize !== false && typeof data.height === "number") w.resize(Math.max(120, Math.min(data.height, 20000)));
             break;
           case "progress": (o.onProgress || noop)(data); break;
+          // only a parent listed in the form's embedOrigins receives answer values
+          case "answer": (o.onAnswer || noop)(data); break;
+          // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
+          case "request":
+            if (o.onRequest) {
+              var reply = function (m) { w.send(merge({ type: "respond", requestId: data.requestId }, m)); };
+              Promise.resolve().then(function () { return o.onRequest({ requestId: data.requestId, action: data.action, params: data.params || {}, fieldId: data.fieldId }); })
+                .then(function (r) { reply({ result: r === undefined ? null : r }); }, function (e) { reply({ error: String((e && e.message) || e || "error") }); });
+            }
+            break;
           case "submit":
             (o.onSubmit || noop)(data);
             if (o.returnUrl) { global.setTimeout(function () { goReturn(o, "ff_done"); }, typeof o.autoClose === "number" ? o.autoClose : o.autoClose ? 3000 : 0); break; }
@@ -246,7 +271,7 @@
           // the ending asks to leave the form: the host page decides; without a handler the page itself follows an http(s) address
           case "redirect":
             // data.target: "top" (default, navigate the page), "blank" (new tab) or "self" (the frame itself; hosts that allow framing)
-            if (o.onRedirect) o.onRedirect({ url: data.url, target: data.target || "top" });
+            if (o.onRedirect) o.onRedirect({ url: data.url, route: data.route, ctaIndex: data.ctaIndex, target: data.target || "top" });
             else if (typeof data.url === "string" && /^https?:\/\//.test(data.url)) {
               if (data.target === "blank") global.open(data.url, "_blank", "noopener");
               else if (data.target !== "self") global.location.assign(data.url); // "self": the frame navigates itself
@@ -255,6 +280,22 @@
           case "close": w.close(); break;
         }
       },
+      // commands to the form; sent once it is ready
+      send: function (cmd) {
+        if (w.ready && w.iframe && w.iframe.contentWindow) w.iframe.contentWindow.postMessage(merge({ source: "formflow-host" }, cmd), w.origin);
+        else (w.queued = w.queued || []).push(cmd);
+      },
+      // live host state: every condition re-evaluates; null removes an attribute
+      setAttributes: function (attrs) {
+        attrs = attrs || {};
+        var cur = merge(o.attributes || {}, attrs);
+        Object.keys(attrs).forEach(function (k) { if (attrs[k] === null) delete cur[k]; });
+        o.attributes = cur; // a frame opened later starts from the latest
+        w.send({ type: "attributes", attributes: attrs });
+      },
+      setColorScheme: function (scheme) { o.colorScheme = scheme; w.send({ type: "colorScheme", scheme: scheme }); },
+      skip: function () { w.send({ type: "skip" }); },
+      goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
       resize: noop, close: noop, open: noop, destroy: noop, hidePlaceholder: null,
     };
     widgets.push(w);
@@ -267,7 +308,16 @@
       allow: "geolocation; camera; clipboard-write", referrerpolicy: "strict-origin-when-cross-origin",
     }, { border: "0", width: "100%", display: "block", background: "transparent", colorScheme: "normal" });
     w.iframe = f;
-    global.setTimeout(function () { if (!w.ready && !w.destroyed && w.iframe === f) report(new Error("form did not load"), { slug: w.slug, kind: "load" }); }, 15000);
+    // not ready within loadTimeoutMs (default 3000) of being on screen: onError once so the page can fall back
+    var arm = function () {
+      global.setTimeout(function () {
+        if (w.ready || w.destroyed || w.iframe !== f || w.loadFailed) return;
+        w.loadFailed = true;
+        report(new Error("form did not load"), { slug: w.slug, kind: "load" });
+        (w.opts.onError || noop)({ code: "load_timeout", message: "The form did not load in time" });
+      }, typeof w.opts.loadTimeoutMs === "number" ? w.opts.loadTimeoutMs : 3000);
+    };
+    if (typeof global.IntersectionObserver === "function") { var io = new global.IntersectionObserver(function (es) { if (es[0] && es[0].isIntersecting) { io.disconnect(); arm(); } }); io.observe(f); } else arm(); // a lazy frame below the fold has not started loading
     return f;
   }
 
@@ -540,6 +590,12 @@
     if (g("hide-header") === "true") o.hideHeader = true;
     if (g("hide-footer") === "true") o.hideFooter = true;
     if (g("transparent") === "true") o.transparent = true;
+    if (g("padding") !== null && g("padding") !== "") o.padding = Number(g("padding"));
+    if (g("max-width")) o.maxWidth = Number(g("max-width"));
+    if (g("error-display") === "host") o.errorDisplay = "host";
+    if (g("color-scheme")) o.colorScheme = g("color-scheme");
+    if (g("start-at")) o.startAt = g("start-at");
+    if (g("load-timeout-ms")) o.loadTimeoutMs = Number(g("load-timeout-ms"));
     if (g("loader-color")) o.loaderColor = g("loader-color");
     if (g("auto-height") === "false") o.autoResize = false;
     if (g("side")) o.styles = { side: g("side") };
@@ -671,7 +727,7 @@
       if (opts.test) body.test = true;
       identity(opts).forEach(function (kv) { if (kv[0] === "ph_session" || kv[0] === "ph_distinct") body[kv[0]] = kv[1]; });
       var ctl = typeof AbortController === "function" ? new AbortController() : null;
-      var t = ctl ? setTimeout(function () { ctl.abort(); }, opts.timeoutMs || 8000) : null;
+      var t = ctl ? setTimeout(function () { ctl.abort(); }, opts.timeoutMs || 1500) : null;
       return fetch(base + "/api/v1/public/onboarding/decide", { method: "POST", credentials: "omit", mode: "cors", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
         .then(function (r) { if (!r.ok) throw new Error("decide " + r.status); return r.json(); })
         .then(function (j) { return j && j.data ? j.data : j; })

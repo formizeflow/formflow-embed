@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.3.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.4.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -56,6 +56,16 @@ export type EmbedOptions = {
   hideFooter?: boolean;
   /** Transparent page background so the form blends into the host page. */
   transparent?: boolean;
+  /** Outer padding of the form in px (0 = flush with your own box). */
+  padding?: number;
+  /** Widest the form grows, in px (for example 1024). */
+  maxWidth?: number;
+  /** "host": the frame shows no submit or save failure UI; you show your own toast from the `error` event. */
+  errorDisplay?: "host";
+  /** Skeleton shape: `sections` draws that many step pills above the bars. */
+  loader?: { style: "skeleton"; sections?: number };
+  /** Your own HTML for the loading state, used instead of the bars. It is inserted as-is on your page, so only pass markup you wrote. */
+  loaderHtml?: string;
   /** Colour (#hex) of the loading skeleton. */
   loaderColor?: string;
   respondent?: Record<string, string | number | boolean>;
@@ -86,19 +96,41 @@ export type EmbedOptions = {
   styles?: EmbedStyles;
   onReady?: (data: { slug: string }) => void;
   onSubmit?: (data: { submissionId: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void;
-  onProgress?: (data: { step: number; total: number; percent: number }) => void;
-  onError?: (data: { message: string }) => void;
+  /** `sectionId` and `title` name the section the visitor is on (keep your URL in sync with it). */
+  onProgress?: (data: { step: number; total: number; percent: number; sectionId?: string; title?: string }) => void;
+  /** `code` is "load_timeout" when the frame was not ready within loadTimeoutMs (fall back to your own page). */
+  onError?: (data: { message: string; code?: string }) => void;
+  /** Initial colour scheme (`scheme=`). Switch it later with widget.setColorScheme. Script attribute: data-color-scheme. */
+  colorScheme?: "light" | "dark" | "auto";
+  /** Open on this section id when its conditions pass (`section=`); otherwise the normal start. Script attribute: data-start-at. */
+  startAt?: string;
+  /** Milliseconds the frame may take to post `ready` once on screen before onError({ code: "load_timeout" }). Default 3000. */
+  loadTimeoutMs?: number;
+  /** An app_action was clicked. Return the result (or a promise of it): it is sent back and stored as the field's answer. `{ pending: true }` waits for a statusKey attribute; throw to report an error. Needs this page's origin in the form's embedOrigins. */
+  onRequest?: (req: { requestId: string; action: string; params: Record<string, string>; fieldId?: string }) => unknown | Promise<unknown>;
+  /** An answer, with its value, for a non-sensitive field. Only when this page's origin is in the form's embedOrigins. */
+  onAnswer?: (data: { fieldId: string; type: string; value?: unknown }) => void;
   /** The visitor is in a test's holdout, so no form is shown. Default: the embed is removed (inline) or closed (overlays). */
   onHoldout?: (data: { experimentId: string; redirectUrl?: string }) => void;
   /** The ending redirects after its delay (ending.redirectDelaySec). Default: the host page navigates to the address. */
-  onRedirect?: (data: { url: string; target: "top" | "blank" | "self" }) => void;
+  /** `route` is the in-app route of an ending call to action (ctaRoute or ctas[].route; url is "" when only a route is set); `ctaIndex` is the position in ending.ctas. */
+  onRedirect?: (data: { url: string; route?: string; ctaIndex?: number; target: "top" | "blank" | "self" }) => void;
   onClose?: () => void;
   /** The visitor pressed Skip (needs `skippable`). Without a handler or returnUrl the embed closes. */
   onSkip?: (data: Record<string, never>) => void;
 };
-export type EmbedWidget = { iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void };
+export type EmbedWidget = {
+  iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void;
+  /** Live host state: every condition, visibleWhen and statusKey re-evaluates; null removes an attribute. A section the visitor is on that turns hidden advances at once. */
+  setAttributes(attrs: Record<string, string | number | boolean | null>): void;
+  setColorScheme(scheme: "light" | "dark" | "auto"): void;
+  /** End the form as a skip (onSkip, form_skipped). */
+  skip(): void;
+  /** Move to a section when its conditions pass. */
+  goTo(sectionId: string): void;
+};
 export interface FormFlowGlobal {
-  version: "2.3.0";
+  version: "2.4.0";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
@@ -121,7 +153,8 @@ export type NativeEvent =
   | { type: "step"; data: { index: number; fieldId: string; total: number } }
   | { type: "answer"; data: { fieldId: string; type: string; value?: unknown } }
   | { type: "complete" | "submit"; data: { submissionId: string; queued?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string }; endingId?: string; durationMs?: number } }
-  | { type: "progress"; data: { step: number; total: number; percent: number } }
+  | { type: "progress"; data: { step: number; total: number; percent: number; sectionId?: string; title?: string } }
+  | { type: "request"; data: { requestId: string; action: string; params: Record<string, string>; fieldId?: string } }
   | { type: "resize"; data: { height: number } }
   | { type: "skip"; data: Record<string, never> }
   /** `route` is the ending's ctaRoute (an in-app path); `url` is empty when only a route is set. Custom-scheme urls (myapp://x) only travel in native mode. */
