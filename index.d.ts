@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.4.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.5.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -91,6 +91,8 @@ export type EmbedOptions = {
   analyticsSessionId?: string;
   analyticsDistinctId?: string;
   autoResize?: boolean;
+  /** How the frame height follows the content: "grow" (default) never shrinks below the tallest step seen in the session, so steps cause no layout shift; "fit" follows every step. Inline frames have no inner scrollbar; height changes animate. */
+  heightMode?: "grow" | "fit";
   buttonText?: string;
   title?: string;
   styles?: EmbedStyles;
@@ -130,7 +132,7 @@ export type EmbedWidget = {
   goTo(sectionId: string): void;
 };
 export interface FormFlowGlobal {
-  version: "2.4.0";
+  version: "2.5.0";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;

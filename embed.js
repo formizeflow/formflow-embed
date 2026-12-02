@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.4.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.5.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.4.0";
+  var VERSION = "2.5.0";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -87,8 +87,12 @@
     if (themeCache[key]) return cb(themeCache[key]);
     fetch(w.opts.baseUrl + "/api/v1/public/forms/" + encodeURIComponent(w.slug), { credentials: "omit", mode: "cors" })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) { var c = j && j.data && j.data.theme && j.data.theme.colors; if (c) { themeCache[key] = c; cb(c); } })
+      .then(function (j) { var t = j && j.data && j.data.theme; if (t && t.colors) { themeCache[key] = t; cb(t); } })
       .catch(noop);
+  }
+  // the scheme the frame will use: the colorScheme option, else the form's own theme.colorScheme (auto follows the visitor's OS)
+  function wantsDark(cs) {
+    return cs === "dark" || (cs === "auto" && !!(global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches));
   }
   function addPlaceholder(w, parent) {
     if (w.opts.placeholder === false) return;
@@ -102,6 +106,8 @@
       position: "absolute", inset: "0", background: "#fff", display: "flex", flexDirection: "column", justifyContent: "center", gap: "16px",
       padding: "8% 12%", zIndex: "1", transition: "opacity .25s ease", pointerEvents: "none", boxSizing: "border-box",
     });
+    var dark0 = wantsDark(w.opts.colorScheme); // known before the theme arrives: no light flash ahead of a dark frame
+    if (dark0) ph.style.background = "#111113";
     // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
     if (typeof w.opts.loaderHtml === "string") { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
     // loader.sections: a row of that many step pills above the bars
@@ -120,7 +126,10 @@
     var gone = false;
     w.hidePlaceholder = function () { if (gone) return; gone = true; ph.style.opacity = "0"; global.setTimeout(function () { ph.remove(); }, 300); };
     global.setTimeout(w.hidePlaceholder, 10000);
-    themeFor(w, function (c) {
+    themeFor(w, function (t) {
+      var c = t.colors, dark = wantsDark(w.opts.colorScheme || t.colorScheme);
+      if (dark) c = Object.assign({}, c, t.dark && t.dark.colors); // theme.dark deep-merges over the light colours
+      if (dark && !(t.dark && t.dark.colors && t.dark.colors.background)) c = Object.assign({}, c, { background: "#111113", muted: "#3f3f46" });
       if (typeof w.opts.loaderHtml === "string") return;
       if (c.background) ph.style.background = c.background;
       Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = c.muted || c.border || c.text || "#cbd5e1"; b.style.opacity = ".3"; });
@@ -217,6 +226,16 @@
     return u.toString();
   }
 
+  // heightMode "grow" (default): the frame never shrinks below the tallest step seen this session, so steps do not shift the page; "fit" follows each step
+  function heightFor(w, px) {
+    if (w.opts.heightMode === "fit") return px;
+    var cw = w.iframe && w.iframe.clientWidth;
+    if (cw && w.tallestAt && cw !== w.tallestAt) w.tallest = 0; // the frame was resized: text wraps differently, so the old maximum no longer applies
+    w.tallestAt = cw;
+    w.tallest = Math.max(w.tallest || 0, px);
+    return w.tallest;
+  }
+
   /* ---------- messaging ---------- */
   function onMessage(ev) {
     var d = ev.data;
@@ -239,7 +258,11 @@
         switch (d.type) {
           case "ready": w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); (o.onReady || noop)(data); break;
           case "resize":
-            if (o.autoResize !== false && typeof data.height === "number") w.resize(Math.max(120, Math.min(data.height, 20000)));
+            if (o.autoResize !== false && typeof data.height === "number") {
+              w.resize(heightFor(w, Math.max(120, Math.min(data.height, 20000))));
+              // past the clamp the frame scrolls itself so the rest of a very tall form stays reachable
+              if (w.iframe && w.noScroll) w.iframe.setAttribute("scrolling", data.height > 20000 ? "auto" : "no");
+            }
             break;
           case "progress": (o.onProgress || noop)(data); break;
           // only a parent listed in the form's embedOrigins receives answer values
@@ -253,6 +276,7 @@
             }
             break;
           case "submit":
+            w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
             (o.onSubmit || noop)(data);
             if (o.returnUrl) { global.setTimeout(function () { goReturn(o, "ff_done"); }, typeof o.autoClose === "number" ? o.autoClose : o.autoClose ? 3000 : 0); break; }
             if (o.autoClose && w.overlay) global.setTimeout(function () { w.close(); }, typeof o.autoClose === "number" ? o.autoClose : 3000);
@@ -443,6 +467,10 @@
       var wrap = h("div", null, { position: "relative" });
       var f = makeFrame(w, false);
       f.style.height = css(s.height, "600px");
+      if (!s.height && o.autoResize !== false) {
+        f.setAttribute("scrolling", "no"); w.noScroll = true; // the page scrolls, never the frame (until content passes the 20000px clamp)
+        if (!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches)) f.style.transition = "height .2s ease";
+      }
       if (s.width) f.style.width = css(s.width);
       wrap.appendChild(f);
       addPlaceholder(w, wrap);
