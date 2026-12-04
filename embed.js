@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.5.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.5.1 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.5.0";
+  var VERSION = "2.5.1";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -220,6 +220,7 @@
     if (typeof o.padding === "number") p.set("padding", String(o.padding));
     if (typeof o.maxWidth === "number") p.set("maxWidth", String(o.maxWidth));
     if (o.errorDisplay === "host") p.set("errors", "host");
+    if (o.autoResize === false || (o.styles && o.styles.height) || o.mode === "fullscreen" || o.mode === "drawer" || o.mode === "slider") p.set("autoHeight", "0"); // a fixed-height frame: the form fills it instead of shrink-wrapping
     if (o.startAt) p.set("section", String(o.startAt)); // open on this section when its conditions pass
     if (o.colorScheme) p.set("scheme", String(o.colorScheme)); // light | dark | auto
     if (extra && extra.close) p.set("close", "1");
