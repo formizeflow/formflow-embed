@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.5.1; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.6.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -101,7 +101,16 @@ export type EmbedOptions = {
   /** `sectionId` and `title` name the section the visitor is on (keep your URL in sync with it). */
   onProgress?: (data: { step: number; total: number; percent: number; sectionId?: string; title?: string }) => void;
   /** `code` is "load_timeout" when the frame was not ready within loadTimeoutMs (fall back to your own page). */
-  onError?: (data: { message: string; code?: string }) => void;
+  /**
+   * A refused submit ({ status, code, errors: [{ path, code, max }] }, e.g. attributes.platforms too_big max 8000),
+   * an attribute dropped when set ({ code: "attribute_invalid", path, issue: "too_big" | "invalid_key" | "invalid_type", max }),
+   * a host callback that threw ({ code: "host_callback_threw", message, stack }; it is also rethrown) or load_timeout.
+   */
+  onError?: (data: { message: string; code?: string; status?: number; errors?: { path: string; code: string; message?: string; max?: number }[]; path?: string; issue?: "too_big" | "invalid_key" | "invalid_type"; max?: number; stack?: string }) => void;
+  /** The respondent left a step: completed, skipped (every question on it skipped) or back. stepId is the section id. */
+  onStep?: (data: { stepId: string; fieldId?: string; action: "completed" | "skipped" | "back" }) => void;
+  /** Funnel events for your own analytics (Lucida, PostHog, ...): form_step_viewed, form_step_completed, form_submit_failed, with formSlug, stepId and the A/B experimentId/variantId. */
+  track?: (name: "form_step_viewed" | "form_step_completed" | "form_submit_failed", props: Record<string, unknown>) => void;
   /** Initial colour scheme (`scheme=`). Switch it later with widget.setColorScheme. Script attribute: data-color-scheme. */
   colorScheme?: "light" | "dark" | "auto";
   /** Open on this section id when its conditions pass (`section=`); otherwise the normal start. Script attribute: data-start-at. */
@@ -132,7 +141,7 @@ export type EmbedWidget = {
   goTo(sectionId: string): void;
 };
 export interface FormFlowGlobal {
-  version: "2.5.1";
+  version: "2.6.0";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;

@@ -5,7 +5,7 @@
 `embed.js` (hand-written ES2017 IIFE, `FormFlow.version === "2.1.0"`, no cookies, no credentials). Types: `index.d.ts`.
 
 ```html
-<script src="https://forms.example.com/embed.js" data-workspace="ws_123"></script>
+<script crossorigin="anonymous" src="https://forms.example.com/embed.js" data-workspace="ws_123"></script>
 <div data-formflow="contact" data-mode="inline" data-prefill-email="a@b.co" data-hidden-source="pricing"></div>
 <div data-formflow="nps" data-mode="modal" data-button-text="Give feedback"></div>
 ```
@@ -19,7 +19,7 @@ Attributes: `data-formflow` (slug), `data-mode` (inline, popup, modal, drawer, s
 - `FormFlow.createWidget(el, slug, opts)` returns `{ iframe, open, close, destroy }`.
 - `FormFlow.identify(userId, attributes)` and `FormFlow.track(eventName)` feed the targeting rules.
 
-Options: `locale` (form language, sent as `?lang=`), `consent` (`true|false|"granted"|"denied"|{statistics}`; also `FormFlow.setConsent({statistics})`, and Cookie Munch is followed automatically; forwarded events are held until a grant), `mode`, `baseUrl`, `prefill`, `hidden`, `passQueryParams` (`true` or an allow-list of query keys), `autoResize`, `onReady`, `onSubmit`, `onProgress`, `onError`, `onHoldout`, `onClose`, `styles: { width, height, buttonColor, position: "bottom-right" | "bottom-left" }`.
+Options: `locale` (form language, sent as `?lang=`), `consent` (`true|false|"granted"|"denied"|{statistics}`; also `FormFlow.setConsent({statistics})`, and Cookie Munch is followed automatically; forwarded events are held until a grant), `mode`, `baseUrl`, `prefill`, `hidden`, `passQueryParams` (`true` or an allow-list of query keys), `autoResize`, `onReady`, `onSubmit`, `onProgress`, `onError`, `onStep`, `track`, `onHoldout`, `onClose`, `styles: { width, height, buttonColor, position: "bottom-right" | "bottom-left" }`.
 
 Modal, drawer, popup and fullscreen trap focus, close on Escape and restore focus. The floating button is a real `<button>` with `aria-expanded`.
 
@@ -133,3 +133,13 @@ Options (also `data-hide-header`, `data-hide-footer`, `data-transparent`, `data-
 - Errors: if `window.watchtower` (or `window.Watchtower`) exists, form load failures, form errors and failed decide/convert calls are reported with `captureError`. Nothing throws without it.
 - Native bridge: `skip` message; `redirect` carries `data.route` (the ending's `ctaRoute`), and `ctaUrl` may use a custom scheme in `native=1` only.
 - Types: https://your-host/embed.d.ts (a copy of `types.d.ts`).
+
+## Errors, steps and funnel events (2.6)
+
+- `embed.js` is served with `Access-Control-Allow-Origin: *`. Load it with `crossorigin="anonymous"` so errors thrown inside it, and inside your callbacks, reach your error tracker with their message and stack instead of "Script error.".
+- `onError(data)` receives one of these:
+  - a refused submit: `{ message, status, code, errors: [{ path, code, max }] }`, for example `attributes.platforms too_big max 8000`;
+  - an attribute dropped when it was set: `{ code: "attribute_invalid", path, issue, max }`;
+  - a callback of yours that threw: `{ code: "host_callback_threw", message, stack }`. The error is also rethrown, so your tracker sees it.
+- `onStep({ stepId, fieldId?, action })` fires when the respondent leaves a step. `action` is `completed`, `skipped` (every question on it skipped) or `back`.
+- `track(name, props)` feeds your own analytics with `form_step_viewed`, `form_step_completed` and `form_submit_failed`. `props` carries `formSlug`, `stepId` and the A/B `experimentId` and `variantId`. For example: `track: (n, p) => lucida.track(n, p)`.

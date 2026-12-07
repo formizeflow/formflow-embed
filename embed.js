@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.5.1 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.6.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.5.1";
+  var VERSION = "2.6.0";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -251,13 +251,25 @@
   }
   global.addEventListener("message", onMessage);
 
+  // a host callback threw: onError gets the real message and stack, then the error is rethrown so the page's own tracker still sees it
+  function hostThrew(w, e) {
+    try { (w.opts.onError || noop)({ code: "host_callback_threw", message: String((e && e.message) || e), stack: e && e.stack }); } catch (ignored) { /* onError itself threw */ }
+    global.setTimeout(function () { throw e; }, 0);
+  }
+  // opts.track(name, props): the form's funnel for the host's own analytics (e.g. track: (n, p) => lucida.track(n, p))
+  function emitTrack(w, name, props) {
+    if (typeof w.opts.track !== "function") return;
+    try { w.opts.track(name, merge({ formSlug: w.slug, experimentId: w.arm && w.arm.experimentId, variantId: w.arm && w.arm.variantId }, props)); } catch (e) { hostThrew(w, e); }
+  }
+
   function makeWidget(slug, o) {
     var w = {
       slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false,
-      handle: function (d) {
+      handle: function (d) { try { w.handleRaw(d); } catch (e) { hostThrew(w, e); } },
+      handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
-          case "ready": w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); (o.onReady || noop)(data); break;
+          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); (o.onReady || noop)(data); break;
           case "resize":
             if (o.autoResize !== false && typeof data.height === "number") {
               w.resize(heightFor(w, Math.max(120, Math.min(data.height, 20000))));
@@ -265,7 +277,13 @@
               if (w.iframe && w.noScroll) w.iframe.setAttribute("scrolling", data.height > 20000 ? "auto" : "no");
             }
             break;
-          case "progress": (o.onProgress || noop)(data); break;
+          case "progress":
+            if (data.sectionId !== w.lastStep || data.step !== w.lastIndex) { w.lastStep = data.sectionId; w.lastIndex = data.step; emitTrack(w, "form_step_viewed", { stepId: data.sectionId, step: data.step, total: data.total }); }
+            (o.onProgress || noop)(data); break;
+          // the respondent left a step: { stepId, fieldId?, action: "completed" | "skipped" | "back" }
+          case "step":
+            if (data.action !== "back") emitTrack(w, "form_step_completed", { stepId: data.stepId, fieldId: data.fieldId, action: data.action });
+            (o.onStep || noop)(data); break;
           // only a parent listed in the form's embedOrigins receives answer values
           case "answer": (o.onAnswer || noop)(data); break;
           // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
@@ -282,7 +300,11 @@
             if (o.returnUrl) { global.setTimeout(function () { goReturn(o, "ff_done"); }, typeof o.autoClose === "number" ? o.autoClose : o.autoClose ? 3000 : 0); break; }
             if (o.autoClose && w.overlay) global.setTimeout(function () { w.close(); }, typeof o.autoClose === "number" ? o.autoClose : 3000);
             break;
-          case "error": report(new Error(data.message || "form error"), { slug: slug, kind: "submit" }); (o.onError || noop)(data); break;
+          // a refused submit: { message, status, code, errors: [{ path, code, max }] }; a dropped attribute: { code: "attribute_invalid", path, issue, max }
+          case "error":
+            if (data.code === "attribute_invalid") { if (global.console) console.warn("[FormFlow] " + data.message); }
+            else { report(new Error(data.message || "form error"), { slug: slug, kind: "submit" }); emitTrack(w, "form_submit_failed", { status: data.status, code: data.code, errors: data.errors }); }
+            (o.onError || noop)(data); break;
           // the visitor skipped: onSkip, then returnUrl (?ff_skipped=1); with neither the embed closes
           case "skip":
             (o.onSkip || noop)(data);
