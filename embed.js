@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.1 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.0";
+  var VERSION = "2.7.1";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -200,7 +200,8 @@
     if (o.consent !== undefined) return toState(o.consent);
     var cm = global.CookieMunch && global.CookieMunch.consent; // a stored decision; null before the visitor decides
     if (cm) return cm.statistics === true || (cm.custom && cm.custom.statistics === true) ? "granted" : "denied";
-    return "pending";
+    // no decision yet: the page's own default ("granted" for an opt-out region such as the US); else held
+    return o.consentDefault === "granted" || o.consentDefault === "denied" ? o.consentDefault : "pending";
   }
   function pushConsent(w) {
     if (w.iframe && w.iframe.contentWindow) {
@@ -294,6 +295,14 @@
     try { w.opts.track(name, merge({ formSlug: w.slug, experimentId: w.arm && w.arm.experimentId, variantId: w.arm && w.arm.variantId }, props)); } catch (e) { hostThrew(w, e); }
   }
 
+  // onAssigned fires once per widget, only when a test assigned an arm (holdout and forced included); first-party data, not gated on consent
+  function assigned(w, data) {
+    if (w.assignedFired || !data.experimentId || !w.opts.onAssigned) return;
+    w.assignedFired = true;
+    var exps = data.experiments || [{ experimentId: data.experimentId, variantId: data.variantId }];
+    try { w.opts.onAssigned({ experimentId: data.experimentId, variantId: data.variantId, reason: data.reason || "assigned", experiments: exps }); } catch (e) { hostThrew(w, e); }
+  }
+
   function makeWidget(slug, o) {
     var w = {
       slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false,
@@ -301,7 +310,9 @@
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
-          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); (o.onReady || noop)(data); break;
+          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
+            assigned(w, data);
+            (o.onReady || noop)({ ms: Date.now() - (w.t0 || Date.now()), from: "network", slug: data.slug || w.slug, formId: data.formId, versionId: data.versionId, experimentId: data.experimentId, variantId: data.variantId, experiments: data.experiments }); break;
           case "resize":
             if (o.autoResize !== false && typeof data.height === "number") {
               w.resize(heightFor(w, Math.max(120, Math.min(data.height, 20000))));
@@ -344,6 +355,7 @@
             break;
           // the visitor is in a test's holdout: no form. Without a handler the embed is removed (inline) or closed (overlays).
           case "holdout":
+            assigned(w, { experimentId: d.experimentId || data.experimentId, variantId: data.variantId, reason: "holdout", experiments: data.experiments });
             if (o.onHoldout) o.onHoldout({ experimentId: d.experimentId || data.experimentId, redirectUrl: data.redirectUrl });
             else if (w.overlay) w.close(); else w.destroy();
             break;
@@ -386,7 +398,7 @@
       src: buildSrc(w.slug, w.opts, { close: close }), title: w.opts.title || "Form", loading: "lazy",
       allow: "geolocation; camera; clipboard-write", referrerpolicy: "strict-origin-when-cross-origin",
     }, { border: "0", width: "100%", display: "block", background: "transparent", colorScheme: "normal" });
-    w.iframe = f;
+    w.iframe = f; w.t0 = Date.now();
     // not ready within loadTimeoutMs (default 3000) of being on screen: onError once so the page can fall back
     var arm = function () {
       global.setTimeout(function () {
@@ -661,6 +673,7 @@
     if (g("base-url")) o.baseUrl = g("base-url");
     if (g("locale") || g("lang")) o.locale = g("locale") || g("lang");
     if (g("consent")) o.consent = g("consent");
+    if (g("consent-default")) o.consentDefault = g("consent-default");
     if (g("skippable") === "true") o.skippable = true;
     if (g("return-url")) o.returnUrl = g("return-url");
     if (g("atlas-token")) o.atlasToken = g("atlas-token");
@@ -827,6 +840,18 @@
         .then(function (r) { if (!r.ok) throw new Error("convert " + r.status); return r.json(); })
         .then(function (j) { return j && j.data ? j.data : j; })
         .catch(function (e) { report(e, { kind: "convert", entry: opts.entry }); throw e; });
+    },
+    /** Decide-only path: count a person as exposed at the test's exposeAt when your app draws that step itself. expose({ experimentId, uid, uidSignature, at: { sectionId } }). Idempotent per uid; the uid must be proven. Resolves { recorded, variantId, reason? }; rejects on errors. */
+    expose: function (opts) {
+      opts = opts || {};
+      var base = (opts.baseUrl || defaults.baseUrl).replace(/\/$/, "");
+      var body = { uid: opts.uid, uid_sig: opts.uidSignature, at: opts.at };
+      if (opts.atlasToken) body.atlas_token = opts.atlasToken;
+      if (opts.consent === true) body.consent = true;
+      return fetch(base + "/api/v1/public/experiments/" + encodeURIComponent(opts.experimentId) + "/exposures", { method: "POST", credentials: "omit", mode: "cors", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+        .then(function (r) { if (!r.ok) throw new Error("expose " + r.status); return r.json(); })
+        .then(function (j) { return j && j.data ? j.data : j; })
+        .catch(function (e) { report(e, { kind: "expose", experimentId: opts.experimentId }); throw e; });
     },
     /** Journey stages as a checklist (done / open / locked) in `target`, outside any form. Each open item links to its stage: opts.urlTemplate ({stage}, {journey}, {form}) or the hosted form /f/<slug>. Resolves { refresh, destroy, el }. */
     checklist: function (target, opts) {

@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.1; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -35,6 +35,8 @@ export type EmbedOptions = {
   lang?: string;
   /** Initial statistics consent: true | false | "granted" | "denied" | { statistics }. Default: Cookie Munch's decision if present, else undecided (events held). */
   consent?: boolean | "granted" | "denied" | { statistics: boolean };
+  /** What to assume while no consent signal exists (neither `consent`, setConsent() nor Cookie Munch): "held" (default) holds forwarded events until a grant; "granted" counts from the first view (opt-out regions); "denied" forwards nothing. Any real signal overrides it. Data attribute: data-consent-default. */
+  consentDefault?: "granted" | "denied" | "held";
   prefill?: Record<string, string | number | boolean>;
   hidden?: Record<string, string | number | boolean>;
   /** Copy host-page query params to the form: true (all), an allow-list, or v1's passQueryParams. */
@@ -98,7 +100,10 @@ export type EmbedOptions = {
   buttonText?: string;
   title?: string;
   styles?: EmbedStyles;
-  onReady?: (data: { slug: string }) => void;
+  /** The form is ready. `ms` is the time from creating the frame. `formId` and `versionId` name what was rendered; `experimentId` and `variantId` name the arm; they and `experiments` (every overlapping test the visitor is in) are undefined when no test applies. First-party data for your page: not gated on consent. */
+  onReady?: (data: { ms: number; from: "network"; slug: string; formId?: string; versionId?: string; experimentId?: string; variantId?: string; experiments?: { experimentId: string; variantId: string }[] }) => void;
+  /** Fires once, when the visitor's arm is known (before or with onReady; also for holdout and forced `?variant=` visits). Not fired when no test applies. `reason`: "assigned" (new), "returning" (the same version as before), "forced" or "holdout". Not gated on consent. */
+  onAssigned?: (data: { experimentId: string; variantId: string; reason: "assigned" | "returning" | "forced" | "holdout"; experiments: { experimentId: string; variantId: string }[] }) => void;
   onSubmit?: (data: { submissionId: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void;
   /** `sectionId` and `title` name the section the visitor is on (keep your URL in sync with it). */
   onProgress?: (data: { step: number; total: number; percent: number; sectionId?: string; title?: string }) => void;
@@ -125,8 +130,8 @@ export type EmbedOptions = {
   startAt?: string;
   /** Milliseconds the frame may take to post `ready` once on screen before onError({ code: "load_timeout" }). Default 3000. */
   loadTimeoutMs?: number;
-  /** An app_action was clicked. Return the result (or a promise of it): it is sent back and stored as the field's answer. `{ pending: true }` waits for a statusKey attribute; throw to report an error. Needs this page's origin in the form's embedOrigins. */
-  onRequest?: (req: { requestId: string; action: string; params: Record<string, string>; fieldId?: string }) => unknown | Promise<unknown>;
+  /** An app_action was clicked. Return the result (or a promise of it): it is sent back and stored as the field's answer. `{ pending: true }` waits for a statusKey attribute; throw to report an error. Needs this page's origin in the form's embedOrigins. `params`: strings after piping; numbers, booleans, lists and objects (an experiment arm's params) arrive as they are. */
+  onRequest?: (req: { requestId: string; action: string; params: Record<string, unknown>; fieldId?: string }) => unknown | Promise<unknown>;
   /** An answer, with its value, for a non-sensitive field. Only when this page's origin is in the form's embedOrigins. */
   onAnswer?: (data: { fieldId: string; type: string; value?: unknown }) => void;
   /** The visitor is in a test's holdout, so no form is shown. Default: the embed is removed (inline) or closed (overlays). */
@@ -149,7 +154,7 @@ export type EmbedWidget = {
   goTo(sectionId: string): void;
 };
 export interface FormFlowGlobal {
-  version: "2.7.0";
+  version: "2.7.1";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
@@ -160,6 +165,8 @@ export interface FormFlowGlobal {
   track(event: string): void;
   /** Report a goal for a signed-in person without a secret key (POST /api/v1/public/experiments/{entry}/conversions). */
   convert(event: string, opts: { entry: string; uid?: string; uidSignature?: string; atlasToken?: string; eventId?: string; baseUrl?: string; test?: boolean }): Promise<unknown>;
+  /** Decide-only path: count a person as exposed at the test's exposeAt when your app draws that step itself (POST /api/v1/public/experiments/{id}/exposures). The uid must be proven (uidSignature or atlasToken); idempotent per uid. */
+  expose(opts: { experimentId: string; uid?: string; uidSignature?: string; atlasToken?: string; at: { sectionId?: string; fieldId?: string }; consent?: boolean; baseUrl?: string }): Promise<{ recorded: boolean; variantId?: string; reason?: string }>;
   /** Journey stages as a checklist in `target` (an element or selector): done / open / locked, each open item linking to its stage through `urlTemplate` ({stage}, {journey}, {form}) or the hosted form. POST /api/v1/public/onboarding/checklist; the uid must be proven (uidSignature or atlasToken). `onItem` may return false to handle the click yourself. */
   checklist(target: string | HTMLElement, opts: EmbedChecklistOptions): Promise<EmbedChecklist>;
   decide(opts: { entry: string; uid?: string; uidSignature?: string; atlasToken?: string; test?: boolean; attributes?: Record<string, string | number | boolean>; baseUrl?: string; timeoutMs?: number; posthog?: boolean; posthogSessionId?: string; posthogDistinctId?: string; analyticsSessionId?: string; analyticsDistinctId?: string }): Promise<OnboardingDecision>;
@@ -191,7 +198,7 @@ export type NativeEvent =
   | { type: "answer"; data: { fieldId: string; type: string; value?: unknown } }
   | { type: "complete" | "submit"; data: { submissionId: string; queued?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string }; endingId?: string; durationMs?: number } }
   | { type: "progress"; data: { step: number; total: number; percent: number; sectionId?: string; title?: string } }
-  | { type: "request"; data: { requestId: string; action: string; params: Record<string, string>; fieldId?: string } }
+  | { type: "request"; data: { requestId: string; action: string; params: Record<string, unknown>; fieldId?: string } }
   | { type: "resize"; data: { height: number } }
   | { type: "skip"; data: Record<string, never> }
   /** `route` is the ending's ctaRoute (an in-app path); `url` is empty when only a route is set. Custom-scheme urls (myapp://x) only travel in native mode. */
