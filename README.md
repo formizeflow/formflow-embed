@@ -110,6 +110,10 @@ Native SDKs: `sdks/react-native`, `sdks/ios`, `sdks/android`, `sdks/flutter`.
 
 Options on `open`/`createWidget`: `uid`, `uidSignature` (compute the HMAC on your server), `attributes` (sent as `attrs.<key>`), `posthog: true` (reads `window.posthog` session and distinct ids) or `posthogSessionId`/`posthogDistinctId`, or the generic `analyticsSessionId`/`analyticsDistinctId` (used for Lucida and others when the posthog ones are absent). URL params: `uid`, `uid_sig`, `attrs.<k>`, `ph_session`, `ph_distinct`.
 
+`hostContext: { replayUrl, sessionId }` links every submission and partial to the host's session; the dashboard shows it as "Host session" with a link to the replay. Without it, `window.lucida.getReplayUrl()` and `getSessionId()` are read when present (best effort; a promised URL only reaches widgets created after it settles). `replayUrl` must be https (max 500 characters, id max 200). URL params: `hc_replay`, `hc_session`.
+
+`lucida: { replay: true, key, apiHost? }` records the form's steps into your Lucida replay. The frame's recorder starts only after your page grants statistics consent (`consent` option or the `consent` command), posts only to your page's origin from the handshake, masks every input, and runs with `crossOriginIframes.inheritConsent: true`, so it never shows its own banner. The frame bundles `@lucida-analytics/browser` 0.1.23 and starts it opt-in, granting analytics and replay itself; a decline calls `optOut`. Full guide: https://formize.net/docs/embed#session-replay-with-lucida.
+
 `FormFlow.decide({ entry, uid, uidSignature, attributes })` calls `POST /api/v1/public/onboarding/decide` and resolves `{ show, experimentId, variantId, formId, slug, versionId, reason, definition?, resume? }`. Use `show: false` for holdouts (an "excluded" visitor, outside the test's traffic or targeting, gets `show: true` with the original form and no experiment id, the same as the hosted page), then open `slug` with `variant`.
 
 ## Native v3.1 additions
@@ -130,6 +134,7 @@ Options (also `data-hide-header`, `data-hide-footer`, `data-transparent`, `data-
 - `FormFlow.convert(event, { entry, uid, uidSignature, eventId })` reports a goal: `POST /api/v1/public/experiments/{entry}/conversions`, signed by the uid, no secret key.
 - `atlasToken` (`data-atlas-token`): an Atlas session JWT as proof of `uid` instead of `uidSignature`. Sent as `atlas_token`.
 - `test: true` (`data-test="true"`): sent as `test=1`; the visit is not an exposure or a conversion.
+- `FormFlow.checklist(target, { journey, uid, uidSignature, urlTemplate, onItem })` renders a journey's stages as a done / open / locked checklist (no iframe): `POST /api/v1/public/onboarding/checklist`. Resolves `{ el, refresh(), destroy() }`.
 - Errors: if `window.watchtower` (or `window.Watchtower`) exists, form load failures, form errors and failed decide/convert calls are reported with `captureError`. Nothing throws without it.
 - Native bridge: `skip` message; `redirect` carries `data.route` (the ending's `ctaRoute`), and `ctaUrl` may use a custom scheme in `native=1` only.
 - Types: https://your-host/embed.d.ts (a copy of `types.d.ts`).

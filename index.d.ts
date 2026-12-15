@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.6.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.0; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -90,6 +90,8 @@ export type EmbedOptions = {
   /** Generic ids (Lucida or another tool), used when the posthog ones are absent. */
   analyticsSessionId?: string;
   analyticsDistinctId?: string;
+  /** Links each submission and partial to the host's session (shown as "Host session" in the dashboard). Defaults to window.lucida getReplayUrl()/getSessionId() when present (best effort; a promised URL only reaches widgets created after it settles). replayUrl must be https. */
+  hostContext?: { replayUrl?: string; sessionId?: string };
   autoResize?: boolean;
   /** How the frame height follows the content: "grow" (default) never shrinks below the tallest step seen in the session, so steps cause no layout shift; "fit" follows every step. Inline frames have no inner scrollbar; height changes animate. */
   heightMode?: "grow" | "fit";
@@ -107,6 +109,12 @@ export type EmbedOptions = {
    * a host callback that threw ({ code: "host_callback_threw", message, stack }; it is also rethrown) or load_timeout.
    */
   onError?: (data: { message: string; code?: string; status?: number; errors?: { path: string; code: string; message?: string; max?: number }[]; path?: string; issue?: "too_big" | "invalid_key" | "invalid_type"; max?: number; stack?: string }) => void;
+  /**
+   * Session replay inside the form with Lucida: the frame loads Lucida with `replay.crossOriginIframes.allowedOrigins = [this page's origin]` and `mask_all_inputs: true`,
+   * and streams to your page's recorder (which must list the form's origin, e.g. https://formize.net, in its own crossOriginIframes.allowedOrigins).
+   * `key` is your Lucida project key; `apiHost` your capture host if you proxy it. Needs the form's embedOrigins to list this page, and starts after statistics consent.
+   */
+  lucida?: { replay: boolean; key: string; apiHost?: string };
   /** The respondent left a step: completed, skipped (every question on it skipped) or back. stepId is the section id. */
   onStep?: (data: { stepId: string; fieldId?: string; action: "completed" | "skipped" | "back" }) => void;
   /** Funnel events for your own analytics (Lucida, PostHog, ...): form_step_viewed, form_step_completed, form_submit_failed, with formSlug, stepId and the A/B experimentId/variantId. */
@@ -141,7 +149,7 @@ export type EmbedWidget = {
   goTo(sectionId: string): void;
 };
 export interface FormFlowGlobal {
-  version: "2.6.0";
+  version: "2.7.0";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
@@ -152,8 +160,26 @@ export interface FormFlowGlobal {
   track(event: string): void;
   /** Report a goal for a signed-in person without a secret key (POST /api/v1/public/experiments/{entry}/conversions). */
   convert(event: string, opts: { entry: string; uid?: string; uidSignature?: string; atlasToken?: string; eventId?: string; baseUrl?: string; test?: boolean }): Promise<unknown>;
+  /** Journey stages as a checklist in `target` (an element or selector): done / open / locked, each open item linking to its stage through `urlTemplate` ({stage}, {journey}, {form}) or the hosted form. POST /api/v1/public/onboarding/checklist; the uid must be proven (uidSignature or atlasToken). `onItem` may return false to handle the click yourself. */
+  checklist(target: string | HTMLElement, opts: EmbedChecklistOptions): Promise<EmbedChecklist>;
   decide(opts: { entry: string; uid?: string; uidSignature?: string; atlasToken?: string; test?: boolean; attributes?: Record<string, string | number | boolean>; baseUrl?: string; timeoutMs?: number; posthog?: boolean; posthogSessionId?: string; posthogDistinctId?: string; analyticsSessionId?: string; analyticsDistinctId?: string }): Promise<OnboardingDecision>;
 }
+export type EmbedChecklistItem = { id: string; name: string; description?: string; status: "done" | "open" | "locked"; formSlug?: string; entrySlug?: string };
+export type EmbedChecklistOptions = {
+  /** Journey id (jrn_...). */
+  journey: string;
+  uid?: string; uidSignature?: string; atlasToken?: string;
+  attributes?: Record<string, string | number | boolean>;
+  baseUrl?: string;
+  /** Link of an open item, with {stage}, {journey} and {form} (the stage's entry or form slug). Default: the hosted form /f/<slug>. */
+  urlTemplate?: string;
+  /** Accessible name of the list. */
+  title?: string;
+  /** An open item was clicked. Return false to cancel the navigation and route it yourself. */
+  onItem?: (item: EmbedChecklistItem, event: MouseEvent) => boolean | void;
+  onChange?: (data: { journeyId: string; items: EmbedChecklistItem[]; done: number; total: number }) => void;
+};
+export type EmbedChecklist = { el: HTMLElement; refresh(): Promise<unknown>; destroy(): void };
 declare global { interface Window { FormFlow?: FormFlowGlobal; dataLayer?: unknown[] } }
 
 /** Protocol v3 (native WebViews, `?native=1`). Envelope posted to the platform bridge. */

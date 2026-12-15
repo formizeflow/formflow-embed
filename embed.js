@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.6.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.0 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.6.0";
+  var VERSION = "2.7.0";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -160,6 +160,33 @@
     return out;
   }
 
+  /* ---------- host session (replay link) ---------- */
+  // Option hostContext { replayUrl (https), sessionId }; else window.lucida getReplayUrl()/getSessionId(). Best effort.
+  // a promised replay URL also reaches open frames: pushHostContext sends it once the frame is ready
+  var lateReplay;
+  function hostContext(o) {
+    var hc = o.hostContext || {}, l = global.lucida, url = hc.replayUrl, sid = hc.sessionId;
+    try {
+      if (l && !url && l.getReplayUrl) { url = l.getReplayUrl(); if (url && typeof url.then === "function") { url.then(function (u) { lateReplay = u; }, noop); url = lateReplay; } }
+      if (l && !sid && l.getSessionId) sid = l.getSessionId();
+    } catch (e) { /* Lucida not ready */ }
+    return {
+      replay: typeof url === "string" && /^https:\/\//i.test(url) ? url.slice(0, 500) : undefined,
+      session: sid != null && typeof sid !== "object" && sid !== "" ? String(sid).slice(0, 200) : undefined,
+    };
+  }
+
+  // the frame is told again once ready: Lucida's replay link is often a promise that settles after the frame opened, and the next save stores it
+  function pushHostContext(w) {
+    var hc = w.opts.hostContext || {}, l = global.lucida;
+    try {
+      Promise.resolve(hc.replayUrl || (l && l.getReplayUrl ? l.getReplayUrl() : undefined)).then(function (u) {
+        var sid = hc.sessionId || (l && l.getSessionId ? l.getSessionId() : undefined);
+        if ((typeof u === "string" && /^https:\/\//i.test(u)) || sid) w.send({ type: "hostContext", replayUrl: typeof u === "string" ? u : undefined, sessionId: sid != null ? String(sid) : undefined });
+      }, noop);
+    } catch (e) { /* Lucida not ready */ }
+  }
+
   /* ---------- statistics consent ---------- */
   // Forwarded events (Lucida, PostHog, ...) are held until a grant. Sources, first that has an answer wins:
   // FormFlow.setConsent(), the widget's `consent` option (true | false | "granted" | "denied" | {statistics}), Cookie Munch's window.CookieMunch.consent.
@@ -199,6 +226,9 @@
       });
     };
     identity(o).forEach(function (kv) { p.set(kv[0], kv[1]); });
+    var hc = hostContext(o);
+    if (hc.replay) p.set("hc_replay", hc.replay);
+    if (hc.session) p.set("hc_session", hc.session);
     put("prefill.", o.prefill);
     put("hidden.", o.hidden);
     put("respondent.", o.respondent);
@@ -214,6 +244,8 @@
     }
     if (o.skippable) p.set("skippable", "1");
     if (o.test) p.set("test", "1"); // test traffic: not counted as an exposure or a conversion
+    // Lucida replay inside the form: the frame records (inputs masked) and streams to this page's Lucida recorder. The form must list this page in embedOrigins.
+    if (o.lucida && o.lucida.replay && o.lucida.key) { p.set("lucida_replay", "1"); p.set("lucida_key", String(o.lucida.key)); if (o.lucida.apiHost) p.set("lucida_host", String(o.lucida.apiHost)); }
     if (o.hideHeader) p.set("hideHeader", "1");
     if (o.hideFooter) p.set("hideFooter", "1");
     if (o.transparent) p.set("transparent", "1");
@@ -269,7 +301,7 @@
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
-          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); (o.onReady || noop)(data); break;
+          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); (o.onReady || noop)(data); break;
           case "resize":
             if (o.autoResize !== false && typeof data.height === "number") {
               w.resize(heightFor(w, Math.max(120, Math.min(data.height, 20000))));
@@ -795,6 +827,45 @@
         .then(function (r) { if (!r.ok) throw new Error("convert " + r.status); return r.json(); })
         .then(function (j) { return j && j.data ? j.data : j; })
         .catch(function (e) { report(e, { kind: "convert", entry: opts.entry }); throw e; });
+    },
+    /** Journey stages as a checklist (done / open / locked) in `target`, outside any form. Each open item links to its stage: opts.urlTemplate ({stage}, {journey}, {form}) or the hosted form /f/<slug>. Resolves { refresh, destroy, el }. */
+    checklist: function (target, opts) {
+      opts = opts || {};
+      var el = typeof target === "string" ? doc.querySelector(target) : target;
+      if (!el) return Promise.reject(new Error("checklist target not found"));
+      var base = (opts.baseUrl || defaults.baseUrl).replace(/\/$/, "");
+      var body = { journey: opts.journey, uid: opts.uid != null ? String(opts.uid) : sv.userId != null ? sv.userId : undefined, uid_sig: opts.uidSignature, attributes: merge(sv.attrs || {}, opts.attributes || {}) };
+      if (opts.atlasToken) body.atlas_token = opts.atlasToken;
+      var href = function (it) {
+        var form = it.entrySlug || it.formSlug;
+        if (opts.urlTemplate) return opts.urlTemplate.replace("{stage}", encodeURIComponent(it.id)).replace("{journey}", encodeURIComponent(opts.journey)).replace("{form}", encodeURIComponent(form || ""));
+        return form ? base + "/f/" + encodeURIComponent(form) + "?js=" + encodeURIComponent(it.id) : "";
+      };
+      var mark = { done: "\u2713", open: "\u2192", locked: "\u2022" };
+      function render(d) {
+        el.textContent = "";
+        var list = h("ul", { "data-formflow-checklist": d.journeyId, "aria-label": opts.title || "Checklist" }, { listStyle: "none", margin: "0", padding: "0", font: "inherit" });
+        d.items.forEach(function (it) {
+          var li = h("li", { "data-status": it.status }, { display: "flex", gap: "10px", alignItems: "flex-start", padding: "8px 0", opacity: it.status === "locked" ? ".55" : "1" });
+          li.appendChild(h("span", { "aria-hidden": "true" }, { width: "1.4em", textAlign: "center", fontWeight: "600" })).textContent = mark[it.status];
+          var url = it.status === "open" ? href(it) : "";
+          var label = h(url ? "a" : "span", url ? { href: url } : {}, { color: "inherit", textDecoration: it.status === "done" ? "line-through" : "none", fontWeight: it.status === "open" ? "600" : "400" });
+          label.textContent = it.name;
+          if (url) label.addEventListener("click", function (e) { if (typeof opts.onItem === "function" && opts.onItem(it, e) === false) e.preventDefault(); });
+          var col = h("span"); col.appendChild(label);
+          if (it.description) { var sub = h("span", {}, { display: "block", fontSize: ".875em", opacity: ".75" }); sub.textContent = it.description; col.appendChild(sub); }
+          if (it.status === "locked") col.setAttribute("aria-disabled", "true");
+          li.appendChild(col); list.appendChild(li);
+        });
+        el.appendChild(list);
+        if (typeof opts.onChange === "function") opts.onChange(d);
+      }
+      function load() {
+        return fetch(base + "/api/v1/public/onboarding/checklist", { method: "POST", credentials: "omit", mode: "cors", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+          .then(function (r) { if (!r.ok) throw new Error("checklist " + r.status); return r.json(); })
+          .then(function (j) { var d = j && j.data ? j.data : j; render(d); return d; }, function (e) { report(e, { kind: "checklist", journey: opts.journey }); throw e; });
+      }
+      return load().then(function () { return { el: el, refresh: load, destroy: function () { el.textContent = ""; } }; });
     },
     track: function (event) {
       if (!sv.rules) { sv.firedEvents[event] = true; return; }
