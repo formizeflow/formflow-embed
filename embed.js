@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.1 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.2 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.1";
+  var VERSION = "2.7.2";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -108,6 +108,7 @@
     });
     var dark0 = wantsDark(w.opts.colorScheme); // known before the theme arrives: no light flash ahead of a dark frame
     if (dark0) ph.style.background = "#111113";
+    if (w.opts._inherit && w.opts._inherit.bg) ph.style.background = w.opts._inherit.bg; // the host page's own background
     // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
     if (typeof w.opts.loaderHtml === "string") { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
     // loader.sections: a row of that many step pills above the bars
@@ -212,6 +213,64 @@
   function pushAll() { widgets.forEach(pushConsent); }
   global.addEventListener("CookieMunchOnChange", pushAll);
 
+  /* ---------- theme: "inherit" (the host page's look) ---------- */
+  // a CSS colour in any syntax the browser knows (oklch, named, var results) as #rrggbb or rgba(); undefined when it is not a colour
+  function normColor(v) {
+    try {
+      var cx = doc.createElement("canvas").getContext("2d");
+      cx.fillStyle = "#010203";
+      cx.fillStyle = String(v);
+      var r = cx.fillStyle;
+      // oklch, color(), lab() come back in their own syntax, which the frame does not accept: read the pixel instead
+      if (!/^(#|rgb)/i.test(r)) { cx.clearRect(0, 0, 1, 1); cx.fillRect(0, 0, 1, 1); var d = cx.getImageData(0, 0, 1, 1).data; r = d[3] === 255 ? "rgb(" + d[0] + "," + d[1] + "," + d[2] + ")" : "rgba(" + d[0] + "," + d[1] + "," + d[2] + "," + Math.round(d[3] / 2.55) / 100 + ")"; }
+      return r === "#010203" && !/^(#010203|rgb\(1, 2, 3\))$/i.test(String(v).trim()) ? undefined : r;
+    } catch (e) { return undefined; }
+  }
+  function luminance(c) {
+    var m = /^#([0-9a-f]{6})$/i.exec(c) || null, rgb = m ? [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)] : (/(\d+)[, ]+(\d+)[, ]+(\d+)/.exec(c) || []).slice(1).map(Number);
+    return rgb.length === 3 ? (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 : undefined;
+  }
+  // font, text colour, page background, accent (a --accent / --primary variable, else the link colour), border colour and corner radius of the container
+  function readInherit(el) {
+    var out = {}, cs = global.getComputedStyle(el), probe = h("span", null, { position: "absolute", visibility: "hidden", pointerEvents: "none" });
+    el.appendChild(probe);
+    var fam = (cs.fontFamily || "").split(",")[0].replace(/["']/g, "").trim();
+    if (fam && /^[\w .-]{1,80}$/.test(fam)) out.font = fam;
+    out.text = normColor(cs.color);
+    for (var n = el; n && n.nodeType === 1 && !out.bg; n = n.parentElement) {
+      var bg = global.getComputedStyle(n).backgroundColor, a = /^rgba\(.*,\s*([\d.]+)\)$/.exec(bg || "");
+      if (bg && bg !== "transparent" && !(a && Number(a[1]) === 0)) out.bg = normColor(bg);
+    }
+    var pick = function (names) {
+      for (var i = 0; i < names.length; i++) { var v = cs.getPropertyValue(names[i]).trim(); if (v) { var c = normColor(v); if (c) return c; } }
+    };
+    out.accent = pick(["--accent", "--color-accent", "--primary", "--color-primary", "--brand", "--brand-color"]);
+    if (!out.accent) { var a2 = h("a", { href: "#" }, { position: "absolute", visibility: "hidden" }); el.appendChild(a2); out.accent = normColor(global.getComputedStyle(a2).color); a2.remove(); }
+    out.border = pick(["--border", "--color-border", "--border-color"]) || (parseFloat(cs.borderTopWidth) > 0 ? normColor(cs.borderTopColor) : undefined);
+    var rv = cs.getPropertyValue("--radius").trim() || cs.getPropertyValue("--border-radius").trim();
+    var radius = parseFloat(rv);
+    if (!(radius >= 0)) { var inp = h("input", { type: "text", tabindex: "-1" }, { position: "absolute", visibility: "hidden" }); el.appendChild(inp); radius = parseFloat(global.getComputedStyle(inp).borderTopLeftRadius); inp.remove(); }
+    if (radius >= 0 && radius <= 200) out.radius = Math.round(radius);
+    probe.remove();
+    var lum = out.bg ? luminance(out.bg) : undefined;
+    if (lum !== undefined) out.dark = lum < 0.4;
+    return out;
+  }
+
+  /* ---------- reserved height ---------- */
+  // Before the frame reports its height, the container is sized to what the server expects the form to need at this width (GET /public/forms/{slug}/height),
+  // so the page does not jump; the placeholder skeleton fills that space. `expectedHeight` (px) skips the request; `reserveHeight: false` turns it off.
+  function reserveHeight(w, width, apply) {
+    var o = w.opts;
+    if (o.reserveHeight === false) return;
+    if (typeof o.expectedHeight === "number" && o.expectedHeight > 0) return apply(Math.min(o.expectedHeight, 5000));
+    if (!width || typeof global.fetch !== "function") return;
+    global.fetch(o.baseUrl + "/api/v1/public/forms/" + encodeURIComponent(w.slug) + "/height?width=" + Math.round(width) + (o.hideHeader ? "&hideHeader=1" : ""), { credentials: "omit", mode: "cors" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { var px = j && j.data && j.data.height; if (typeof px === "number" && px > 0 && !w.ready && !w.destroyed) apply(Math.min(px, 5000)); })
+      .catch(noop);
+  }
+
   /* ---------- URL building ---------- */
   function buildSrc(slug, o, extra) {
     var u = new URL(o.baseUrl.replace(/\/$/, "") + "/embed/" + encodeURIComponent(slug));
@@ -232,6 +291,8 @@
     if (hc.session) p.set("hc_session", hc.session);
     put("prefill.", o.prefill);
     put("hidden.", o.hidden);
+    // hiddenSignature = HMAC of the hidden values from YOUR server (signHiddenValues); hidden_keys names what it covers so the server can check exactly those
+    if (o.hiddenSignature && o.hidden) { p.set("hidden_sig", String(o.hiddenSignature)); p.set("hidden_keys", Object.keys(o.hidden).filter(function (k) { return o.hidden[k] !== undefined && o.hidden[k] !== null; }).join(",")); }
     put("respondent.", o.respondent);
     put("prefill.", fromUrl(o.prefillFromUrl));
     put("prefill.", fromDataLayer(o.prefillFromDataLayer));
@@ -256,6 +317,15 @@
     if (o.autoResize === false || (o.styles && o.styles.height) || o.mode === "fullscreen" || o.mode === "drawer" || o.mode === "slider") p.set("autoHeight", "0"); // a fixed-height frame: the form fills it instead of shrink-wrapping
     if (o.startAt) p.set("section", String(o.startAt)); // open on this section when its conditions pass
     if (o.colorScheme) p.set("scheme", String(o.colorScheme)); // light | dark | auto
+    if (o.ending === "none") p.set("ending", "none"); // no ending screen: the host moves on
+    // resume: false (never), "merge" (default: your prefill wins, the saved answers fill the rest) or "prefer" (the saved answers win); resumeKey scopes the saved draft
+    if (o.resume === false) p.set("resume", "0"); else if (o.resume === "merge" || o.resume === "prefer") p.set("resume_mode", o.resume);
+    if (o.resumeKey != null && o.resumeKey !== "") p.set("resume_key", String(o.resumeKey).slice(0, 100));
+    // onBeforeSubmit: the frame asks this page before storing and waits this long (default 15s) for the verdict
+    if (typeof o.onBeforeSubmit === "function") p.set("before_submit", String(typeof o.beforeSubmitTimeoutMs === "number" ? o.beforeSubmitTimeoutMs : 15000));
+    if (o.theme === "inherit" || o.theme === "embedded") p.set("preset", "embedded"); // the quiet built-in look
+    var ih = o.theme === "inherit" ? o._inherit : null; // the host page's measured look (readInherit)
+    if (ih) { if (ih.font) p.set("font", ih.font); if (ih.accent) p.set("accent", ih.accent); if (ih.text) p.set("text", ih.text); if (ih.bg) p.set("bg", ih.bg); if (ih.border) p.set("border", ih.border); if (ih.radius !== undefined) p.set("radius", String(ih.radius)); }
     if (extra && extra.close) p.set("close", "1");
     return u.toString();
   }
@@ -329,17 +399,37 @@
             (o.onStep || noop)(data); break;
           // only a parent listed in the form's embedOrigins receives answer values
           case "answer": (o.onAnswer || noop)(data); break;
+          // every form event (view, start, field_view, field_answer, field_error, section_complete, complete, ...): ids and times, no values; also only for a parent on embedOrigins
+          case "event": (o.onEvent || noop)(data); break;
           // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
           case "request":
-            if (o.onRequest) {
+            // a file_upload with uploadTo "host" asks for a signed address: onUpload({ fieldId, name, size, mime }) returns { uploadUrl, method?, headers?, url, id? }
+            var handler = data.action === "formflow.upload" && o.onUpload
+              ? function () { var p = data.params || {}; return o.onUpload({ fieldId: data.fieldId, name: p.name, size: Number(p.size), mime: p.mime }); }
+              : o.onRequest ? function () { return o.onRequest({ requestId: data.requestId, action: data.action, params: data.params || {}, fieldId: data.fieldId }); } : null;
+            if (handler) {
               var reply = function (m) { w.send(merge({ type: "respond", requestId: data.requestId }, m)); };
-              Promise.resolve().then(function () { return o.onRequest({ requestId: data.requestId, action: data.action, params: data.params || {}, fieldId: data.fieldId }); })
+              Promise.resolve().then(handler)
                 .then(function (r) { reply({ result: r === undefined ? null : r }); }, function (e) { reply({ error: String((e && e.message) || e || "error") }); });
             }
             break;
+          // the frame asks before storing a submit: onBeforeSubmit(answers) returns { ok: true } or { errors: { [fieldId]: message } } (or a promise); errors show under the fields and nothing is stored
+          case "beforeSubmit":
+            var verdict = function (r) { w.send({ type: "beforeSubmitResult", requestId: data.requestId, result: r }); };
+            Promise.resolve().then(function () { return o.onBeforeSubmit ? o.onBeforeSubmit(data.answers || {}) : { ok: true }; })
+              .then(function (r) { verdict(r && r.errors && typeof r.errors === "object" ? { errors: r.errors, message: r.message } : r && r.ok === true ? { ok: true } : { errors: {}, message: "onBeforeSubmit must return { ok: true } or { errors }" }); }, // fail closed on any other answer
+                function (e) { verdict({ errors: {}, message: String((e && e.message) || e || "error") }); });
+            break;
+          // a host_step field opened: draw your content, then widget.completeStep(id, data). `slot` is the reserved area inside the frame; info.complete(data) is the same call.
+          case "step_enter":
+            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, complete: function (d) { w.completeStep(data.id, d); } });
+            break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
-            (o.onSubmit || noop)(data);
+            var kept = (o.onSubmit || noop)(data);
+            // onSubmit returning false (or a promise of false): the host takes over, so the ending screen is skipped
+            if (kept === false) w.send({ type: "hideEnding" });
+            else if (kept && typeof kept.then === "function") kept.then(function (v) { if (v === false) w.send({ type: "hideEnding" }); }, function (e) { hostThrew(w, e); });
             if (o.returnUrl) { global.setTimeout(function () { goReturn(o, "ff_done"); }, typeof o.autoClose === "number" ? o.autoClose : o.autoClose ? 3000 : 0); break; }
             if (o.autoClose && w.overlay) global.setTimeout(function () { w.close(); }, typeof o.autoClose === "number" ? o.autoClose : 3000);
             break;
@@ -384,9 +474,15 @@
         o.attributes = cur; // a frame opened later starts from the latest
         w.send({ type: "attributes", attributes: attrs });
       },
+      // host-side validation after the fact: messages under the fields (the first is focused); {} clears them
+      setErrors: function (errors) { w.send({ type: "setErrors", errors: errors || {} }); },
+      // fill answers in place, no reload: keys are field ids (or field labels)
+      setValues: function (values) { w.send({ type: "setValues", values: values || {} }); },
       setColorScheme: function (scheme) { o.colorScheme = scheme; w.send({ type: "colorScheme", scheme: scheme }); },
       skip: function () { w.send({ type: "skip" }); },
       goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
+      // the host finished its host_step `id`: data (an object) is stored as the answer and Next is released
+      completeStep: function (id, data) { w.send({ type: "completeStep", id: id, data: data }); },
       resize: noop, close: noop, open: noop, destroy: noop, hidePlaceholder: null,
     };
     widgets.push(w);
@@ -511,6 +607,7 @@
   function createWidget(el, slug, opts) {
     var o = normalize(opts);
     if (!baseOrigin(o.baseUrl)) throw new Error("FormFlow: invalid baseUrl");
+    if (o.theme === "inherit") { o._inherit = readInherit(el); if (!o.colorScheme && o._inherit.dark !== undefined) o.colorScheme = o._inherit.dark ? "dark" : "light"; }
     var w = makeWidget(slug, o);
     var s = o.styles || {};
     var color = s.buttonColor || "#1d4ed8";
@@ -542,6 +639,7 @@
       wrap.appendChild(f);
       addPlaceholder(w, wrap);
       el.appendChild(wrap);
+      if (!s.height) reserveHeight(w, f.clientWidth || el.clientWidth, function (px) { f.style.height = px + "px"; });
       w.resize = function (px) { if (!s.height) f.style.height = px + "px"; };
       w.destroy = function () { wrap.remove(); drop(w); };
       return w;
@@ -665,7 +763,8 @@
     for (var i = 0; i < el.attributes.length; i++) {
       var a = el.attributes[i];
       var m = /^data-(prefill|hidden)-(.+)$/.exec(a.name);
-      if (m) o[m[1]][m[2]] = a.value; // note: HTML lower-cases attribute names, so field ids must be lowercase here
+      if (a.name === "data-hidden-signature") o.hiddenSignature = a.value; // the signature of the data-hidden-* values, not a field named "signature"
+      else if (m) o[m[1]][m[2]] = a.value; // note: HTML lower-cases attribute names, so field ids must be lowercase here
     }
     var g = function (n) { return el.getAttribute("data-" + n); };
     if (g("mode")) o.mode = g("mode");
@@ -690,6 +789,8 @@
     if (g("max-width")) o.maxWidth = Number(g("max-width"));
     if (g("error-display") === "host") o.errorDisplay = "host";
     if (g("color-scheme")) o.colorScheme = g("color-scheme");
+    if (g("theme") === "inherit" || g("theme") === "embedded") o.theme = g("theme");
+    if (g("reserve-height") === "false") o.reserveHeight = false;
     if (g("start-at")) o.startAt = g("start-at");
     if (g("load-timeout-ms")) o.loadTimeoutMs = Number(g("load-timeout-ms"));
     if (g("loader-color")) o.loaderColor = g("loader-color");

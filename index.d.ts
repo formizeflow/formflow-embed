@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.1; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.2; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -39,6 +39,8 @@ export type EmbedOptions = {
   consentDefault?: "granted" | "denied" | "held";
   prefill?: Record<string, string | number | boolean>;
   hidden?: Record<string, string | number | boolean>;
+  /** HMAC of `hidden` computed on YOUR server with signHiddenValues(secret, hidden) (never in the browser). Formize verifies it on submit, marks those hidden fields verified on the submission and refuses the submit when the values were changed. Script attribute: data-hidden-signature. */
+  hiddenSignature?: string;
   /** Copy host-page query params to the form: true (all), an allow-list, or v1's passQueryParams. */
   transitiveSearchParams?: boolean | string[];
   passQueryParams?: boolean | string[];
@@ -50,6 +52,16 @@ export type EmbedOptions = {
   autoClose?: boolean | number;
   launcher?: boolean | EmbedLauncher;
   trigger?: EmbedTrigger;
+  /**
+   * "inherit": embed.js reads the container's font, text colour, page background, accent (a --accent / --primary CSS variable, else the link colour), border colour and corner radius
+   * from its computed style and passes them to the frame, which applies them (a dark background also picks the dark scheme unless `colorScheme` is set). Implies "embedded".
+   * "embedded": the quiet built-in look only: no surfaces, no progress on a one-page form, no letter badges, no motion. Read once, when the widget is created.
+   */
+  theme?: "inherit" | "embedded";
+  /** Reserve the form's expected height (GET /api/v1/public/forms/{slug}/height, an estimate from the definition at this container width) until the frame reports its own; the loading skeleton fills it. Set false to skip. Default true (inline mode). */
+  reserveHeight?: boolean;
+  /** Reserved height in px you already know (skips the request). */
+  expectedHeight?: number;
   /** Set false to skip the theme-matched loading skeleton. */
   placeholder?: boolean;
   /** Hide the form header/hero band. */
@@ -104,7 +116,23 @@ export type EmbedOptions = {
   onReady?: (data: { ms: number; from: "network"; slug: string; formId?: string; versionId?: string; experimentId?: string; variantId?: string; experiments?: { experimentId: string; variantId: string }[] }) => void;
   /** Fires once, when the visitor's arm is known (before or with onReady; also for holdout and forced `?variant=` visits). Not fired when no test applies. `reason`: "assigned" (new), "returning" (the same version as before), "forced" or "holdout". Not gated on consent. */
   onAssigned?: (data: { experimentId: string; variantId: string; reason: "assigned" | "returning" | "forced" | "holdout"; experiments: { experimentId: string; variantId: string }[] }) => void;
-  onSubmit?: (data: { submissionId: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void;
+  /** `token`: a signed JWT (HS256, 10 minutes) with answers (choice answers as { id, label }), formId, versionId, submissionId and the verified hidden values. Verify it offline with verifySubmissionToken(token, identitySecret) from @formizeflow/sdk. Present when your workspace has an identity secret.  Return `false` (or a promise of `false`) when you take over from here: the ending screen is skipped. */
+  onSubmit?: (data: { submissionId: string; token?: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void | false | Promise<void | false>;
+  /**
+   * Asked after the form validates and before anything is stored. Resolve `{ ok: true }` to go on, or `{ errors: { [fieldId]: message } }` to refuse:
+   * the form stays open, each message shows under its field, the first is focused, nothing is stored. `message` adds a form-level line.
+   * A throw, a missing page in the form's embedOrigins, or no answer within `beforeSubmitTimeoutMs` refuses with a retry message (and onError).
+   * Needs this page's origin in the form's embedOrigins (the answers travel to your page).
+   */
+  onBeforeSubmit?: (answers: Record<string, unknown>) => { ok: true } | { errors: Record<string, string>; message?: string } | Promise<{ ok: true } | { errors: Record<string, string>; message?: string }>;
+  /** How long the form waits for onBeforeSubmit, in ms. Default 15000 (1000 to 60000). */
+  beforeSubmitTimeoutMs?: number;
+  /** "none": no ending screen after a save (you move on yourself). Default: the form's own ending. */
+  ending?: "none";
+  /** Saved answers (allowResume) against `prefill`: `false` never resumes, `"merge"` (default) keeps your prefill and fills the rest from the saved answers, `"prefer"` lets the saved answers win. */
+  resume?: false | "merge" | "prefer";
+  /** Your draft id: the saved partial belongs to this key (one per draft), in this browser and, with a signed `uid`, on every device. */
+  resumeKey?: string;
   /** `sectionId` and `title` name the section the visitor is on (keep your URL in sync with it). */
   onProgress?: (data: { step: number; total: number; percent: number; sectionId?: string; title?: string }) => void;
   /** `code` is "load_timeout" when the frame was not ready within loadTimeoutMs (fall back to your own page). */
@@ -132,8 +160,20 @@ export type EmbedOptions = {
   loadTimeoutMs?: number;
   /** An app_action was clicked. Return the result (or a promise of it): it is sent back and stored as the field's answer. `{ pending: true }` waits for a statusKey attribute; throw to report an error. Needs this page's origin in the form's embedOrigins. `params`: strings after piping; numbers, booleans, lists and objects (an experiment arm's params) arrive as they are. */
   onRequest?: (req: { requestId: string; action: string; params: Record<string, unknown>; fieldId?: string }) => unknown | Promise<unknown>;
+  /**
+   * A `host_step` field opened (a step the form draws the chrome for and you draw the content of). Render it, then call widget.completeStep(id, data) or info.complete(data).
+   * `slot` is the rectangle the form reserved inside the frame (x, y from the frame's top-left, px). Needs this page's origin in the form's embedOrigins. Not available in app WebViews (the step passes and reports formflow_fallback).
+   */
+  onStepEnter?: (id: string, info: { stepId?: string; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void }) => void;
+  /**
+   * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
+   * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
+   */
+  onUpload?: (file: { fieldId?: string; name: string; size: number; mime: string }) => { uploadUrl: string; method?: "PUT" | "POST"; headers?: Record<string, string>; url?: string; id?: string } | Promise<{ uploadUrl: string; method?: "PUT" | "POST"; headers?: Record<string, string>; url?: string; id?: string }>;
   /** An answer, with its value, for a non-sensitive field. Only when this page's origin is in the form's embedOrigins. */
   onAnswer?: (data: { fieldId: string; type: string; value?: unknown }) => void;
+  /** Every event the form records (view, start, field_view, field_answer, field_error, section_complete, complete, ...) as it happens, for your own analytics: `{ type, at, fieldId?, sectionId?, item? }`. Ids and times only, never answer values (use onAnswer). Not gated by the statistics consent (it goes to your own page), but, like onAnswer, only when this page's origin is in the form's embedOrigins. The first `view` fires before the host is listening: use onReady. */
+  onEvent?: (e: { type: string; at: number; fieldId?: string; sectionId?: string; item?: string }) => void;
   /** The visitor is in a test's holdout, so no form is shown. Default: the embed is removed (inline) or closed (overlays). */
   onHoldout?: (data: { experimentId: string; redirectUrl?: string }) => void;
   /** The ending redirects after its delay (ending.redirectDelaySec). Default: the host page navigates to the address. */
@@ -147,14 +187,21 @@ export type EmbedWidget = {
   iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void;
   /** Live host state: every condition, visibleWhen and statusKey re-evaluates; null removes an attribute. A section the visitor is on that turns hidden advances at once. */
   setAttributes(attrs: Record<string, string | number | boolean | null>): void;
+  /** Switch the colour scheme at run time: "light" and "dark" pin the form (its document gets color-scheme: light or dark whatever the visitor's OS says); "auto" follows the visitor's OS. */
   setColorScheme(scheme: "light" | "dark" | "auto"): void;
+  /** Show messages under fields after your own checks (the first is focused). `{}` clears them. Needs the page in embedOrigins. */
+  setErrors(errors: Record<string, string>): void;
+  /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids. Needs the page in embedOrigins. */
+  setValues(values: Record<string, unknown>): void;
   /** End the form as a skip (onSkip, form_skipped). */
   skip(): void;
   /** Move to a section when its conditions pass. */
   goTo(sectionId: string): void;
+  /** The host finished its `host_step` field `id`: `data` is stored as the answer ({ done: true } when omitted) and the step can be left. Pair it with onStepEnter. */
+  completeStep(id: string, data?: unknown): void;
 };
 export interface FormFlowGlobal {
-  version: "2.7.1";
+  version: "2.7.2";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
