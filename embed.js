@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.2 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.3 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.2";
+  var VERSION = "2.7.3";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -247,9 +247,15 @@
     out.accent = pick(["--accent", "--color-accent", "--primary", "--color-primary", "--brand", "--brand-color"]);
     if (!out.accent) { var a2 = h("a", { href: "#" }, { position: "absolute", visibility: "hidden" }); el.appendChild(a2); out.accent = normColor(global.getComputedStyle(a2).color); a2.remove(); }
     out.border = pick(["--border", "--color-border", "--border-color"]) || (parseFloat(cs.borderTopWidth) > 0 ? normColor(cs.borderTopColor) : undefined);
-    var rv = cs.getPropertyValue("--radius").trim() || cs.getPropertyValue("--border-radius").trim();
-    var radius = parseFloat(rv);
-    if (!(radius >= 0)) { var inp = h("input", { type: "text", tabindex: "-1" }, { position: "absolute", visibility: "hidden" }); el.appendChild(inp); radius = parseFloat(global.getComputedStyle(inp).borderTopLeftRadius); inp.remove(); }
+    // --radius (px, rem or em) is the host's explicit choice and may be 0; without it the container's own corner counts only when it is above 0
+    var rv = cs.getPropertyValue("--radius").trim(), radius = parseFloat(rv);
+    if (radius >= 0 && /r?em\s*$/.test(rv)) radius *= parseFloat(cs.fontSize) || 16;
+    if (!(radius >= 0)) {
+      var inp = h("input", { type: "text", tabindex: "-1" }, { position: "absolute", visibility: "hidden" }); el.appendChild(inp);
+      radius = parseFloat(global.getComputedStyle(inp).borderTopLeftRadius); inp.remove();
+      if (!(radius > 0)) radius = parseFloat(cs.borderTopLeftRadius);
+      if (!(radius > 0)) radius = undefined;
+    }
     if (radius >= 0 && radius <= 200) out.radius = Math.round(radius);
     probe.remove();
     var lum = out.bg ? luminance(out.bg) : undefined;
@@ -325,7 +331,14 @@
     if (typeof o.onBeforeSubmit === "function") p.set("before_submit", String(typeof o.beforeSubmitTimeoutMs === "number" ? o.beforeSubmitTimeoutMs : 15000));
     if (o.theme === "inherit" || o.theme === "embedded") p.set("preset", "embedded"); // the quiet built-in look
     var ih = o.theme === "inherit" ? o._inherit : null; // the host page's measured look (readInherit)
-    if (ih) { if (ih.font) p.set("font", ih.font); if (ih.accent) p.set("accent", ih.accent); if (ih.text) p.set("text", ih.text); if (ih.bg) p.set("bg", ih.bg); if (ih.border) p.set("border", ih.border); if (ih.radius !== undefined) p.set("radius", String(ih.radius)); }
+    if (ih) {
+      var want = Array.isArray(o.inherit) ? o.inherit : ["font", "colors", "radius"]; // what to take from the page; the frame still keeps whatever the form's own theme sets
+      p.set("inherit", want.join(","));
+      if (want.indexOf("font") >= 0 && ih.font) p.set("font", ih.font);
+      if (want.indexOf("colors") >= 0) { if (ih.accent) p.set("accent", ih.accent); if (ih.text) p.set("text", ih.text); if (ih.bg) p.set("bg", ih.bg); if (ih.border) p.set("border", ih.border); }
+      if (want.indexOf("radius") >= 0 && ih.radius !== undefined) p.set("radius", String(ih.radius));
+    }
+    if (o.keyHints === false) p.set("key_hints", "0"); // no A/B/C badges on choices; nothing else changes
     if (extra && extra.close) p.set("close", "1");
     return u.toString();
   }
@@ -790,6 +803,8 @@
     if (g("error-display") === "host") o.errorDisplay = "host";
     if (g("color-scheme")) o.colorScheme = g("color-scheme");
     if (g("theme") === "inherit" || g("theme") === "embedded") o.theme = g("theme");
+    if (g("inherit")) o.inherit = g("inherit").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+    if (g("key-hints") === "false") o.keyHints = false;
     if (g("reserve-height") === "false") o.reserveHeight = false;
     if (g("start-at")) o.startAt = g("start-at");
     if (g("load-timeout-ms")) o.loadTimeoutMs = Number(g("load-timeout-ms"));

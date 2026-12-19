@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.2; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.3; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -55,9 +55,14 @@ export type EmbedOptions = {
   /**
    * "inherit": embed.js reads the container's font, text colour, page background, accent (a --accent / --primary CSS variable, else the link colour), border colour and corner radius
    * from its computed style and passes them to the frame, which applies them (a dark background also picks the dark scheme unless `colorScheme` is set). Implies "embedded".
-   * "embedded": the quiet built-in look only: no surfaces, no progress on a one-page form, no letter badges, no motion. Read once, when the widget is created.
+   * "embedded": the quiet built-in look only: no surfaces, no progress on a one-page form, no letter badges, no motion. The form theme's radius, font, colours and sub-question markers stay. Read once, when the widget is created.
+   * "inherit" fills only what the form's theme leaves at the built-in default; a radius comes from a `--radius` variable first (an explicit 0 counts), else the container's own corner when it has one.
    */
   theme?: "inherit" | "embedded";
+  /** With theme "inherit": which measurements to take from the page. Default all three. */
+  inherit?: Array<"font" | "colors" | "radius">;
+  /** false = no A/B/C letter badges on choices; nothing else changes (the same as theme.keyHints: false). settings.hotkeys: false also hides them. */
+  keyHints?: boolean;
   /** Reserve the form's expected height (GET /api/v1/public/forms/{slug}/height, an estimate from the definition at this container width) until the frame reports its own; the loading skeleton fills it. Set false to skip. Default true (inline mode). */
   reserveHeight?: boolean;
   /** Reserved height in px you already know (skips the request). */
@@ -201,7 +206,8 @@ export type EmbedWidget = {
   completeStep(id: string, data?: unknown): void;
 };
 export interface FormFlowGlobal {
-  version: "2.7.2";
+  /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
+  version: "2.7.3";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;

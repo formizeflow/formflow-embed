@@ -35,6 +35,8 @@ Rules come from `GET /api/v1/public/targeting?workspace=<id>`. Triggers: `page_v
 
 ## Notes for integrators
 
+Pin a build with `/embed/<version>.js` (immutable, one year); `/embed.js` is the newest build, revalidated on every load (`no-cache` plus `ETag`, so an unchanged file is a 304). Served by `src/app/embed-js/[version]/route.ts` and `next.config.ts`.
+
 Embeds get `Content-Security-Policy: frame-ancestors *` from `src/proxy.ts`; everything else is `X-Frame-Options: DENY` (except `/f/*`). Keep `embed.js` and `types.d.ts` in sync by hand (no build step).
 
 ## v2 additions (all optional; v1 options and the postMessage protocol are unchanged)
