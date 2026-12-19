@@ -5,7 +5,7 @@
 `embed.js` (hand-written ES2017 IIFE, `FormFlow.version === "2.1.0"`, no cookies, no credentials). Types: `index.d.ts`.
 
 ```html
-<script crossorigin="anonymous" src="https://forms.example.com/embed.js" data-workspace="ws_123"></script>
+<script crossorigin="anonymous" src="https://forms.example.com/embed-js/latest" data-workspace="ws_123"></script>
 <div data-formflow="contact" data-mode="inline" data-prefill-email="a@b.co" data-hidden-source="pricing"></div>
 <div data-formflow="nps" data-mode="modal" data-button-text="Give feedback"></div>
 ```
@@ -35,7 +35,7 @@ Rules come from `GET /api/v1/public/targeting?workspace=<id>`. Triggers: `page_v
 
 ## Notes for integrators
 
-Pin a build with `/embed/<version>.js` (immutable, one year); `/embed.js` is the newest build, revalidated on every load (`no-cache` plus `ETag`, so an unchanged file is a 304). Served by `src/app/embed-js/[version]/route.ts` and `next.config.ts`.
+Pin a build with `/embed/<version>.js` (immutable, one year); `/embed-js/latest` is the newest build, revalidated on every load (`no-cache` plus `ETag`; no `.js` in the address because Cloudflare forces a 4-hour browser cache on `.js` files). `/embed.js` still works but can be up to 4 hours behind. Served by `src/app/embed-js/[version]/route.ts` and `next.config.ts`.
 
 Embeds get `Content-Security-Policy: frame-ancestors *` from `src/proxy.ts`; everything else is `X-Frame-Options: DENY` (except `/f/*`). Keep `embed.js` and `types.d.ts` in sync by hand (no build step).
 
