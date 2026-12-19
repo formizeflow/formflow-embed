@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.4 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.5 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.4";
+  var VERSION = "2.7.5";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -266,12 +266,17 @@
   /* ---------- reserved height ---------- */
   // Before the frame reports its height, the container is sized to what the server expects the form to need at this width (GET /public/forms/{slug}/height),
   // so the page does not jump; the placeholder skeleton fills that space. `expectedHeight` (px) skips the request; `reserveHeight: false` turns it off.
+  // the prefill answers, so fields behind conditions that the prefill satisfies are counted (dropped when too long for a URL)
+  function answersQuery(o) {
+    var a = o.prefill && Object.keys(o.prefill).length ? encodeURIComponent(JSON.stringify(o.prefill)) : "";
+    return a && a.length <= 1500 ? "&answers=" + a : "";
+  }
   function reserveHeight(w, width, apply) {
     var o = w.opts;
     if (o.reserveHeight === false) return;
     if (typeof o.expectedHeight === "number" && o.expectedHeight > 0) return apply(Math.min(o.expectedHeight, 5000));
     if (!width || typeof global.fetch !== "function") return;
-    global.fetch(o.baseUrl + "/api/v1/public/forms/" + encodeURIComponent(w.slug) + "/height?width=" + Math.round(width) + (o.hideHeader ? "&hideHeader=1" : ""), { credentials: "omit", mode: "cors" })
+    global.fetch(o.baseUrl + "/api/v1/public/forms/" + encodeURIComponent(w.slug) + "/height?width=" + Math.round(width) + (o.hideHeader ? "&hideHeader=1" : "") + answersQuery(o), { credentials: "omit", mode: "cors" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { var px = j && j.data && j.data.height; if (typeof px === "number" && px > 0 && !w.ready && !w.destroyed) apply(Math.min(px, 5000)); })
       .catch(noop);
@@ -311,7 +316,7 @@
       });
     }
     if (o.skippable) p.set("skippable", "1");
-    if (o.test) p.set("test", "1"); // test traffic: not counted as an exposure or a conversion
+    if (o.test) p.set("test", "1"); // test mode: no analytics, no partial or draft, no resume; not counted as an exposure or a conversion; the submission is marked test
     // Lucida replay inside the form: the frame records (inputs masked) and streams to this page's Lucida recorder. The form must list this page in embedOrigins.
     if (o.lucida && o.lucida.replay && o.lucida.key) { p.set("lucida_replay", "1"); p.set("lucida_key", String(o.lucida.key)); if (o.lucida.apiHost) p.set("lucida_host", String(o.lucida.apiHost)); }
     if (o.hideHeader) p.set("hideHeader", "1");
@@ -411,7 +416,7 @@
             if (data.action !== "back") emitTrack(w, "form_step_completed", { stepId: data.stepId, fieldId: data.fieldId, action: data.action });
             (o.onStep || noop)(data); break;
           // only a parent listed in the form's embedOrigins receives answer values
-          case "answer": (o.onAnswer || noop)(data); break;
+          case "answer": (o.onAnswer || noop)(data); if (w.onFilled) w.onFilled(); break;
           // every form event (view, start, field_view, field_answer, field_error, section_complete, complete, ...): ids and times, no values; also only for a parent on embedOrigins
           case "event": (o.onEvent || noop)(data); break;
           // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
@@ -426,11 +431,11 @@
                 .then(function (r) { reply({ result: r === undefined ? null : r }); }, function (e) { reply({ error: String((e && e.message) || e || "error") }); });
             }
             break;
-          // the frame asks before storing a submit: onBeforeSubmit(answers) returns { ok: true } or { errors: { [fieldId]: message } } (or a promise); errors show under the fields and nothing is stored
+          // the frame asks before storing a submit: onBeforeSubmit(answers) returns { ok: true } or { errors: { [fieldId]: message }, message?, action?: { label, href } } (or a promise); errors show under the fields, message (and the https action link) in a notice above the submit button, and nothing is stored
           case "beforeSubmit":
             var verdict = function (r) { w.send({ type: "beforeSubmitResult", requestId: data.requestId, result: r }); };
             Promise.resolve().then(function () { return o.onBeforeSubmit ? o.onBeforeSubmit(data.answers || {}) : { ok: true }; })
-              .then(function (r) { verdict(r && r.errors && typeof r.errors === "object" ? { errors: r.errors, message: r.message } : r && r.ok === true ? { ok: true } : { errors: {}, message: "onBeforeSubmit must return { ok: true } or { errors }" }); }, // fail closed on any other answer
+              .then(function (r) { verdict(r && r.ok !== true && ((r.errors && typeof r.errors === "object") || typeof r.message === "string") ? { errors: r.errors && typeof r.errors === "object" ? r.errors : {}, message: r.message, action: r.action } : r && r.ok === true ? { ok: true } : { errors: {}, message: "onBeforeSubmit must return { ok: true } or { errors }" }); }, // fail closed on any other answer
                 function (e) { verdict({ errors: {}, message: String((e && e.message) || e || "error") }); });
             break;
           // a host_step field opened: draw your content, then widget.completeStep(id, data). `slot` is the reserved area inside the frame; info.complete(data) is the same call.
@@ -491,6 +496,15 @@
       setErrors: function (errors) { w.send({ type: "setErrors", errors: errors || {} }); },
       // fill answers in place, no reload: keys are field ids (or field labels)
       setValues: function (values) { w.send({ type: "setValues", values: values || {} }); },
+      // setValues that resolves once the frame has applied them (each filled field answers with an "answer" event); resolves after 3s regardless
+      fill: function (values) {
+        return new Promise(function (resolve) {
+          var left = Object.keys(values || {}).length, done = function () { clearTimeout(t); delete w.onFilled; resolve(); }, t = setTimeout(done, 3000);
+          w.onFilled = function () { if (--left <= 0) done(); };
+          w.send({ type: "setValues", values: values || {} });
+          if (!left) done();
+        });
+      },
       setColorScheme: function (scheme) { o.colorScheme = scheme; w.send({ type: "colorScheme", scheme: scheme }); },
       skip: function () { w.send({ type: "skip" }); },
       goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
@@ -646,7 +660,7 @@
       f.style.height = css(s.height, "600px");
       if (!s.height && o.autoResize !== false) {
         f.setAttribute("scrolling", "no"); w.noScroll = true; // the page scrolls, never the frame (until content passes the 20000px clamp)
-        if (!(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches)) f.style.transition = "height .2s ease";
+        if (o.animateHeight !== false && !(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches)) f.style.transition = "height .2s ease";
       }
       if (s.width) f.style.width = css(s.width);
       wrap.appendChild(f);

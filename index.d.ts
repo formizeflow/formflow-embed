@@ -1,4 +1,6 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.4; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.5; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
+export type BeforeSubmitVerdict = { ok: true } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -65,6 +67,8 @@ export type EmbedOptions = {
   keyHints?: boolean;
   /** Reserve the form's expected height (GET /api/v1/public/forms/{slug}/height, an estimate from the definition at this container width) until the frame reports its own; the loading skeleton fills it. Set false to skip. Default true (inline mode). */
   reserveHeight?: boolean;
+  /** Animate the frame height (200 ms) when the form reports a new one (inline, auto height). Default true; always off under prefers-reduced-motion. */
+  animateHeight?: boolean;
   /** Reserved height in px you already know (skips the request). */
   expectedHeight?: number;
   /** Set false to skip the theme-matched loading skeleton. */
@@ -94,7 +98,7 @@ export type EmbedOptions = {
   uidSignature?: string;
   /** An Atlas session JWT as proof of `uid` (instead of `uidSignature`); the server verifies it against the workspace's linked Atlas. Script attribute: data-atlas-token. */
   atlasToken?: string;
-  /** Test traffic (integration tests): not counted as an experiment exposure or conversion. Script attribute: data-test="true". */
+  /** Test mode (automation): no analytics, no view or event tracking, no partial or draft saved, no resume, not counted as an experiment exposure or conversion. Submissions still go through and are marked test (no webhooks or goal events). Script attribute: data-test="true". */
   test?: boolean;
   /** Show a Skip control inside the form. Skip fires onSkip, then goes to returnUrl (with ff_skipped=1). Script attribute: data-skippable="true". */
   skippable?: boolean;
@@ -125,11 +129,11 @@ export type EmbedOptions = {
   onSubmit?: (data: { submissionId: string; token?: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void | false | Promise<void | false>;
   /**
    * Asked after the form validates and before anything is stored. Resolve `{ ok: true }` to go on, or `{ errors: { [fieldId]: message } }` to refuse:
-   * the form stays open, each message shows under its field, the first is focused, nothing is stored. `message` adds a form-level line.
+   * the form stays open, each message shows under its field, the first is focused, nothing is stored. `message` shows as a notice directly above the submit button (`errors` may be `{}` to refuse with only a notice); `action` adds a link to it (https only, opens in a new tab).
    * A throw, a missing page in the form's embedOrigins, or no answer within `beforeSubmitTimeoutMs` refuses with a retry message (and onError).
    * Needs this page's origin in the form's embedOrigins (the answers travel to your page).
    */
-  onBeforeSubmit?: (answers: Record<string, unknown>) => { ok: true } | { errors: Record<string, string>; message?: string } | Promise<{ ok: true } | { errors: Record<string, string>; message?: string }>;
+  onBeforeSubmit?: (answers: Record<string, unknown>) => BeforeSubmitVerdict | Promise<BeforeSubmitVerdict>;
   /** How long the form waits for onBeforeSubmit, in ms. Default 15000 (1000 to 60000). */
   beforeSubmitTimeoutMs?: number;
   /** "none": no ending screen after a save (you move on yourself). Default: the form's own ending. */
@@ -198,6 +202,8 @@ export type EmbedWidget = {
   setErrors(errors: Record<string, string>): void;
   /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids. Needs the page in embedOrigins. */
   setValues(values: Record<string, unknown>): void;
+  /** Like setValues, and resolves once the form has applied the answers (for automation; gives up waiting after 3 s). */
+  fill(values: Record<string, unknown>): Promise<void>;
   /** End the form as a skip (onSkip, form_skipped). */
   skip(): void;
   /** Move to a section when its conditions pass. */
@@ -207,7 +213,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.4";
+  version: "2.7.5";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
