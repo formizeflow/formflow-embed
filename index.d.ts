@@ -1,6 +1,10 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.5; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.6; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
-export type BeforeSubmitVerdict = { ok: true } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
+export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
+/** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
+export type HostEnding = { id?: string; title?: string; text?: string; link?: { label: string; href: string } };
+/** onStepComplete result: go on (merge `hidden` values for the form's hidden fields and `values` by field id), or stay on the step with field errors and/or a notice (optional https link). */
+export type StepCompleteVerdict = { ok: true; hidden?: Record<string, string>; values?: Record<string, unknown> } | { errors?: Record<string, string>; message?: string; action?: { label: string; href: string } };
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
@@ -104,6 +108,14 @@ export type EmbedOptions = {
   skippable?: boolean;
   /** Where the top window goes when the form is completed (?ff_done=1) or skipped (?ff_skipped=1). http(s) or a path on the host site. Script attribute: data-return-url. */
   returnUrl?: string;
+  /** A signed edit token from your server (POST /api/v1/submissions/{id}/edit-link, `token`; the form needs settings.respondentEdit). The form opens with that response's answers and a submit updates the same response (kept in its edit history, submission.edited fires). Needs the page in embedOrigins to be told the result. Hosted form: /f/<slug>?edit=<token>. */
+  editToken?: string;
+  /** Extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers. Same as widget.setReviewRows. Needs the page in embedOrigins. */
+  reviewRows?: { label: string; value: string }[];
+  /** Payment forms: where checkout opens. "top" (default) navigates this page; "tab" opens a new tab. The provider sends the visitor back to `returnUrl` (default: this page, which must be in embedOrigins) with ?payment=&submission=&pt=; the widget then reopens on the payment result and calls onPayment. */
+  checkout?: "top" | "tab";
+  /** The visitor came back from the payment provider (status "success" only means they returned; the payment is confirmed server-side). */
+  onPayment?: (data: { status: "success" | "cancelled"; submissionId: string }) => void;
   /** User attributes, sent as attrs.<key>. */
   attributes?: Record<string, string | number | boolean>;
   /** Read window.posthog for the session and distinct id. */
@@ -126,7 +138,7 @@ export type EmbedOptions = {
   /** Fires once, when the visitor's arm is known (before or with onReady; also for holdout and forced `?variant=` visits). Not fired when no test applies. `reason`: "assigned" (new), "returning" (the same version as before), "forced" or "holdout". Not gated on consent. */
   onAssigned?: (data: { experimentId: string; variantId: string; reason: "assigned" | "returning" | "forced" | "holdout"; experiments: { experimentId: string; variantId: string }[] }) => void;
   /** `token`: a signed JWT (HS256, 10 minutes) with answers (choice answers as { id, label }), formId, versionId, submissionId and the verified hidden values. Verify it offline with verifySubmissionToken(token, identitySecret) from @formizeflow/sdk. Present when your workspace has an identity secret.  Return `false` (or a promise of `false`) when you take over from here: the ending screen is skipped. */
-  onSubmit?: (data: { submissionId: string; token?: string; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void | false | Promise<void | false>;
+  onSubmit?: (data: { submissionId: string; token?: string; paymentRequired?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void | false | Promise<void | false>;
   /**
    * Asked after the form validates and before anything is stored. Resolve `{ ok: true }` to go on, or `{ errors: { [fieldId]: message } }` to refuse:
    * the form stays open, each message shows under its field, the first is focused, nothing is stored. `message` shows as a notice directly above the submit button (`errors` may be `{}` to refuse with only a notice); `action` adds a link to it (https only, opens in a new tab).
@@ -136,6 +148,14 @@ export type EmbedOptions = {
   onBeforeSubmit?: (answers: Record<string, unknown>) => BeforeSubmitVerdict | Promise<BeforeSubmitVerdict>;
   /** How long the form waits for onBeforeSubmit, in ms. Default 15000 (1000 to 60000). */
   beforeSubmitTimeoutMs?: number;
+  /**
+   * Asked when the respondent completes a section (after the form's server-side `stepWebhook`, if any). Resolve `{ ok: true }` to go on (optionally with `hidden` and `values` to merge),
+   * or `{ errors: { [fieldId]: message }, message?, action? }` to keep them on the step. A throw, a page not in the form's embedOrigins, or no answer within `stepCompleteTimeoutMs` keeps them there with a retry message.
+   * Runs in the browser; for values you must trust, use the server-side `stepWebhook` form setting instead.
+   */
+  onStepComplete?: (sectionId: string, answers: Record<string, unknown>) => StepCompleteVerdict | Promise<StepCompleteVerdict>;
+  /** How long the form waits for onStepComplete, in ms. Default 15000 (1000 to 60000). */
+  stepCompleteTimeoutMs?: number;
   /** "none": no ending screen after a save (you move on yourself). Default: the form's own ending. */
   ending?: "none";
   /** Saved answers (allowResume) against `prefill`: `false` never resumes, `"merge"` (default) keeps your prefill and fills the rest from the saved answers, `"prefer"` lets the saved answers win. */
@@ -173,7 +193,7 @@ export type EmbedOptions = {
    * A `host_step` field opened (a step the form draws the chrome for and you draw the content of). Render it, then call widget.completeStep(id, data) or info.complete(data).
    * `slot` is the rectangle the form reserved inside the frame (x, y from the frame's top-left, px). Needs this page's origin in the form's embedOrigins. Not available in app WebViews (the step passes and reports formflow_fallback).
    */
-  onStepEnter?: (id: string, info: { stepId?: string; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void }) => void;
+  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void }) => void;
   /**
    * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
    * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
@@ -202,6 +222,8 @@ export type EmbedWidget = {
   setErrors(errors: Record<string, string>): void;
   /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids. Needs the page in embedOrigins. */
   setValues(values: Record<string, unknown>): void;
+  /** Set the extra rows on the review step ([{ label, value }], plain text; [] clears). Needs the page in embedOrigins. */
+  setReviewRows(rows: { label: string; value: string }[]): void;
   /** Like setValues, and resolves once the form has applied the answers (for automation; gives up waiting after 3 s). */
   fill(values: Record<string, unknown>): Promise<void>;
   /** End the form as a skip (onSkip, form_skipped). */
@@ -213,7 +235,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.5";
+  version: "2.7.6";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;

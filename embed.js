@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.5 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.6 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.5";
+  var VERSION = "2.7.6";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -334,6 +334,8 @@
     if (o.resumeKey != null && o.resumeKey !== "") p.set("resume_key", String(o.resumeKey).slice(0, 100));
     // onBeforeSubmit: the frame asks this page before storing and waits this long (default 15s) for the verdict
     if (typeof o.onBeforeSubmit === "function") p.set("before_submit", String(typeof o.beforeSubmitTimeoutMs === "number" ? o.beforeSubmitTimeoutMs : 15000));
+    // onStepComplete: the frame asks this page when a section is completed and waits this long (default 15s) for the verdict
+    if (typeof o.onStepComplete === "function") p.set("step_complete", String(typeof o.stepCompleteTimeoutMs === "number" ? o.stepCompleteTimeoutMs : 15000));
     if (o.theme === "inherit" || o.theme === "embedded") p.set("preset", "embedded"); // the quiet built-in look
     var ih = o.theme === "inherit" ? o._inherit : null; // the host page's measured look (readInherit)
     if (ih) {
@@ -343,6 +345,9 @@
       if (want.indexOf("colors") >= 0) { if (ih.accent) p.set("accent", ih.accent); if (ih.text) p.set("text", ih.text); if (ih.bg) p.set("bg", ih.bg); if (ih.border) p.set("border", ih.border); }
       if (want.indexOf("radius") >= 0 && ih.radius !== undefined) p.set("radius", String(ih.radius));
     }
+    var pr = payReturn(slug); // back from the provider: the frame opens on the payment result with its state kept
+    if (pr) { p.set("payment", pr.payment); p.set("submission", pr.submission); if (pr.pt) p.set("pt", pr.pt); }
+    if (o.editToken) p.set("edit", String(o.editToken)); // a signed edit token from your server (POST /api/v1/submissions/{id}/edit-link): the form opens with that response and a submit updates it
     if (o.keyHints === false) p.set("key_hints", "0"); // no A/B/C badges on choices; nothing else changes
     if (extra && extra.close) p.set("close", "1");
     return u.toString();
@@ -393,13 +398,19 @@
 
   function makeWidget(slug, o) {
     var w = {
-      slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false,
+      slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false, payRet: payReturn(slug),
       handle: function (d) { try { w.handleRaw(d); } catch (e) { hostThrew(w, e); } },
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
           case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
             assigned(w, data);
+            if (o.reviewRows) w.send({ type: "reviewRows", rows: o.reviewRows });
+            if (w.payRet) { // returned from the provider: tell the page once, then take the params off the address
+              var back = w.payRet; w.payRet = null; clearPayReturn(slug);
+              (o.onPayment || noop)({ status: back.payment, submissionId: back.submission });
+              if (back.payment === "success") (o.onSubmit || noop)({ submissionId: back.submission, queued: false, outcome: {}, payment: "success" });
+            }
             (o.onReady || noop)({ ms: Date.now() - (w.t0 || Date.now()), from: "network", slug: data.slug || w.slug, formId: data.formId, versionId: data.versionId, experimentId: data.experimentId, variantId: data.variantId, experiments: data.experiments }); break;
           case "resize":
             if (o.autoResize !== false && typeof data.height === "number") {
@@ -435,12 +446,19 @@
           case "beforeSubmit":
             var verdict = function (r) { w.send({ type: "beforeSubmitResult", requestId: data.requestId, result: r }); };
             Promise.resolve().then(function () { return o.onBeforeSubmit ? o.onBeforeSubmit(data.answers || {}) : { ok: true }; })
-              .then(function (r) { verdict(r && r.ok !== true && ((r.errors && typeof r.errors === "object") || typeof r.message === "string") ? { errors: r.errors && typeof r.errors === "object" ? r.errors : {}, message: r.message, action: r.action } : r && r.ok === true ? { ok: true } : { errors: {}, message: "onBeforeSubmit must return { ok: true } or { errors }" }); }, // fail closed on any other answer
+              .then(function (r) { verdict(r && r.ok !== true && ((r.errors && typeof r.errors === "object") || typeof r.message === "string") ? { errors: r.errors && typeof r.errors === "object" ? r.errors : {}, message: r.message, action: r.action } : r && r.ok === true ? (r.ending && typeof r.ending === "object" ? { ok: true, ending: r.ending } : { ok: true }) : { errors: {}, message: "onBeforeSubmit must return { ok: true } or { errors }" }); }, // fail closed on any other answer
                 function (e) { verdict({ errors: {}, message: String((e && e.message) || e || "error") }); });
+            break;
+          // the frame asks when a section is completed: onStepComplete(sectionId, answers) returns { ok: true, hidden?: { [id]: value }, values?: { [fieldId]: value } } or { errors?: { [fieldId]: message }, message?, action?: { label, href } } (or a promise); a refusal keeps the respondent on the step
+          case "stepComplete":
+            var stepVerdict = function (r) { w.send({ type: "stepCompleteResult", requestId: data.requestId, result: r }); };
+            Promise.resolve().then(function () { return o.onStepComplete ? o.onStepComplete(data.sectionId, data.answers || {}) : { ok: true }; })
+              .then(function (r) { stepVerdict(r && r.ok === true ? { ok: true, hidden: r.hidden, values: r.values } : r && ((r.errors && typeof r.errors === "object") || typeof r.message === "string") ? { ok: false, errors: r.errors && typeof r.errors === "object" ? r.errors : {}, message: r.message, action: r.action } : { ok: false, errors: {}, message: "onStepComplete must return { ok: true } or { errors }" }); }, // fail closed on any other answer
+                function (e) { stepVerdict({ ok: false, errors: {}, message: String((e && e.message) || e || "error") }); });
             break;
           // a host_step field opened: draw your content, then widget.completeStep(id, data). `slot` is the reserved area inside the frame; info.complete(data) is the same call.
           case "step_enter":
-            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, complete: function (d) { w.completeStep(data.id, d); } });
+            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); } });
             break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
@@ -448,6 +466,7 @@
             // onSubmit returning false (or a promise of false): the host takes over, so the ending screen is skipped
             if (kept === false) w.send({ type: "hideEnding" });
             else if (kept && typeof kept.then === "function") kept.then(function (v) { if (v === false) w.send({ type: "hideEnding" }); }, function (e) { hostThrew(w, e); });
+            if (data.paymentRequired) break; // the checkout follows; returnUrl is where the provider sends the visitor back
             if (o.returnUrl) { global.setTimeout(function () { goReturn(o, "ff_done"); }, typeof o.autoClose === "number" ? o.autoClose : o.autoClose ? 3000 : 0); break; }
             if (o.autoClose && w.overlay) global.setTimeout(function () { w.close(); }, typeof o.autoClose === "number" ? o.autoClose : 3000);
             break;
@@ -477,6 +496,8 @@
             }
             break;
           case "close": w.close(); break;
+          // the form was submitted and a payment is due: the checkout opens here, not in the frame
+          case "checkout": w.checkout(data.submissionId); break;
         }
       },
       // commands to the form; sent once it is ready
@@ -509,6 +530,26 @@
       skip: function () { w.send({ type: "skip" }); },
       goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
       // the host finished its host_step `id`: data (an object) is stored as the answer and Next is released
+      // extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers: [{ label, value }]; replaces the previous set
+      setReviewRows: function (rows) { o.reviewRows = Array.isArray(rows) ? rows : []; w.send({ type: "reviewRows", rows: o.reviewRows }); },
+      // opens the provider's checkout in the top window (checkout: "tab": a new tab) with this page as the return address
+      checkout: function (id) {
+        if (!id || typeof global.fetch !== "function") return;
+        var back;
+        try { back = new URL(o.returnUrl || global.location.href, global.location.href); } catch (e) { return; }
+        ["payment", "submission", "pt", "ff_done"].forEach(function (k) { back.searchParams.delete(k); });
+        back.hash = "";
+        try { global.localStorage.setItem(payKey(slug), String(Date.now())); } catch (e) { /* the return then opens no widget by itself */ }
+        global.fetch(o.baseUrl + "/api/v1/public/payments/" + encodeURIComponent(id) + "/checkout?returnUrl=" + encodeURIComponent(back.toString()), { method: "POST", credentials: "omit", mode: "cors" })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            var url = j && j.data && j.data.checkoutUrl;
+            if (typeof url !== "string" || !/^https:\/\//.test(url)) throw new Error((j && j.error && j.error.message) || "no checkout link");
+            if (o.checkout === "tab" && global.open(url, "_blank")) return;
+            global.location.assign(url);
+          })
+          .catch(function (e) { (o.onError || noop)({ code: "checkout_failed", message: String((e && e.message) || e) }); });
+      },
       completeStep: function (id, data) { w.send({ type: "completeStep", id: id, data: data }); },
       resize: noop, close: noop, open: noop, destroy: noop, hidePlaceholder: null,
     };
@@ -622,6 +663,27 @@
     };
   }
 
+  /* ---------- payments in an embed ---------- */
+  // The provider's checkout cannot render in the frame: the frame asks this page ("checkout"), which opens it in the top window (or a tab, checkout: "tab") and
+  // names this page (returnUrl, default the current URL) as the way back. A start stamp per form keeps another form's ?payment= params from opening this one.
+  function payKey(slug) { return "ff:pay:" + slug; }
+  function payReturn(slug) {
+    try {
+      var q = new URLSearchParams(global.location.search), st = q.get("payment"), id = q.get("submission");
+      if ((st !== "success" && st !== "cancelled") || !id) return null;
+      var at = Number(global.localStorage.getItem(payKey(slug)));
+      return at && Date.now() - at < 7200000 ? { payment: st, submission: id, pt: q.get("pt") || "" } : null;
+    } catch (e) { return null; }
+  }
+  function clearPayReturn(slug) {
+    try {
+      global.localStorage.removeItem(payKey(slug));
+      var u = new URL(global.location.href);
+      ["payment", "submission", "pt"].forEach(function (k) { u.searchParams.delete(k); });
+      global.history.replaceState(global.history.state, "", u.toString());
+    } catch (e) { /* the params stay; harmless */ }
+  }
+
   /* ---------- widgets ---------- */
   function normalize(opts) {
     var o = merge(defaults, opts || {});
@@ -686,6 +748,7 @@
     if (showButton && !useBubble) (floating ? doc.body : el).appendChild(btn);
     btn.setAttribute("aria-expanded", "false");
     w.open = function () { openOverlay(w, o.mode); btn.setAttribute("aria-expanded", "true"); };
+    if (w.payRet) w.open(); // back from the provider: the dialog reopens on the payment result
     btn.addEventListener("click", function () { if (w.overlay) w.close(); else w.open(); });
     // keep aria-expanded in sync however the overlay closes (Escape, X, FormFlow.close())
     var watch = new MutationObserver(function () { btn.setAttribute("aria-expanded", w.overlay ? "true" : "false"); });
