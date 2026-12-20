@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.6 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.7 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.6";
+  var VERSION = "2.7.7";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -335,6 +335,7 @@
     // onBeforeSubmit: the frame asks this page before storing and waits this long (default 15s) for the verdict
     if (typeof o.onBeforeSubmit === "function") p.set("before_submit", String(typeof o.beforeSubmitTimeoutMs === "number" ? o.beforeSubmitTimeoutMs : 15000));
     // onStepComplete: the frame asks this page when a section is completed and waits this long (default 15s) for the verdict
+    if (o.devCallbacks && typeof o.devCallbacks.validate === "function") p.set("dev_validate", "15000");
     if (typeof o.onStepComplete === "function") p.set("step_complete", String(typeof o.stepCompleteTimeoutMs === "number" ? o.stepCompleteTimeoutMs : 15000));
     if (o.theme === "inherit" || o.theme === "embedded") p.set("preset", "embedded"); // the quiet built-in look
     var ih = o.theme === "inherit" ? o._inherit : null; // the host page's measured look (readInherit)
@@ -396,7 +397,19 @@
     try { w.opts.onAssigned({ experimentId: data.experimentId, variantId: data.variantId, reason: data.reason || "assigned", experiments: exps }); } catch (e) { hostThrew(w, e); }
   }
 
+  // devCallbacks { validate, step, finalize }: honoured only on a local host page AND in a test session; they stand in for the server callbacks as UI feedback only (the server still decides every real submission)
+  function devSetup(o) {
+    var dc = o.devCallbacks;
+    if (!dc || typeof dc !== "object") return;
+    var h = global.location.hostname;
+    var local = global.location.protocol === "http:" && (h === "localhost" || h === "127.0.0.1" || /\.localhost$/.test(h));
+    if (!local || o.test !== true) { if (global.console) console.warn("[FormFlow] devCallbacks ignored: they need a page on http://localhost, 127.0.0.1 or *.localhost and test: true"); o.devCallbacks = null; return; }
+    if (typeof dc.step === "function" && !o.onStepComplete) o.onStepComplete = function (id, answers) { return dc.step({ sectionId: id, answers: answers }); };
+    if (typeof dc.finalize === "function" && !o.onBeforeSubmit) o.onBeforeSubmit = function (answers) { return dc.finalize({ answers: answers }); };
+  }
+
   function makeWidget(slug, o) {
+    devSetup(o);
     var w = {
       slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false, payRet: payReturn(slug),
       handle: function (d) { try { w.handleRaw(d); } catch (e) { hostThrew(w, e); } },
@@ -421,11 +434,11 @@
             break;
           case "progress":
             if (data.sectionId !== w.lastStep || data.step !== w.lastIndex) { w.lastStep = data.sectionId; w.lastIndex = data.step; emitTrack(w, "form_step_viewed", { stepId: data.sectionId, step: data.step, total: data.total }); }
-            (o.onProgress || noop)(data); break;
+            (o.onProgress || noop)(data); if (w.onMoved) w.onMoved(); break;
           // the respondent left a step: { stepId, fieldId?, action: "completed" | "skipped" | "back" }
           case "step":
             if (data.action !== "back") emitTrack(w, "form_step_completed", { stepId: data.stepId, fieldId: data.fieldId, action: data.action });
-            (o.onStep || noop)(data); break;
+            (o.onStep || noop)(data); if (w.onMoved) w.onMoved(); break;
           // only a parent listed in the form's embedOrigins receives answer values
           case "answer": (o.onAnswer || noop)(data); if (w.onFilled) w.onFilled(); break;
           // every form event (view, start, field_view, field_answer, field_error, section_complete, complete, ...): ids and times, no values; also only for a parent on embedOrigins
@@ -450,6 +463,12 @@
                 function (e) { verdict({ errors: {}, message: String((e && e.message) || e || "error") }); });
             break;
           // the frame asks when a section is completed: onStepComplete(sectionId, answers) returns { ok: true, hidden?: { [id]: value }, values?: { [fieldId]: value } } or { errors?: { [fieldId]: message }, message?, action?: { label, href } } (or a promise); a refusal keeps the respondent on the step
+          // devCallbacks.validate({ fieldId, value, answers }) returns { ok: true, note? } or { ok: false, message?, action? } (or a promise); the form shows it, never the server
+          case "devValidate":
+            Promise.resolve().then(function () { return o.devCallbacks && o.devCallbacks.validate ? o.devCallbacks.validate({ fieldId: data.fieldId, value: data.value, answers: data.answers || {} }) : { ok: true }; })
+              .then(function (r) { w.send({ type: "devValidateResult", requestId: data.requestId, result: r && r.ok === true ? { ok: true, note: r.note } : { ok: false, message: r && r.message, action: r && r.action } }); },
+                function (e) { w.send({ type: "devValidateResult", requestId: data.requestId, result: { ok: false, message: String((e && e.message) || e || "error") } }); });
+            break;
           case "stepComplete":
             var stepVerdict = function (r) { w.send({ type: "stepCompleteResult", requestId: data.requestId, result: r }); };
             Promise.resolve().then(function () { return o.onStepComplete ? o.onStepComplete(data.sectionId, data.answers || {}) : { ok: true }; })
@@ -462,6 +481,7 @@
             break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
+            if (w.onMoved) w.onMoved();
             var kept = (o.onSubmit || noop)(data);
             // onSubmit returning false (or a promise of false): the host takes over, so the ending screen is skipped
             if (kept === false) w.send({ type: "hideEnding" });
@@ -474,7 +494,7 @@
           case "error":
             if (data.code === "attribute_invalid") { if (global.console) console.warn("[FormFlow] " + data.message); }
             else { report(new Error(data.message || "form error"), { slug: slug, kind: "submit" }); emitTrack(w, "form_submit_failed", { status: data.status, code: data.code, errors: data.errors }); }
-            (o.onError || noop)(data); break;
+            (o.onError || noop)(data); if (w.onMoved) w.onMoved(); break;
           // the visitor skipped: onSkip, then returnUrl (?ff_skipped=1); with neither the embed closes
           case "skip":
             (o.onSkip || noop)(data);
@@ -527,6 +547,24 @@
         });
       },
       setColorScheme: function (scheme) { o.colorScheme = scheme; w.send({ type: "colorScheme", scheme: scheme }); },
+      // automation: click options of a field by id/value (a dropdown gets its value); resolves once the form answers (or after 3s)
+      select: function (fieldId, value) {
+        var vals = (Array.isArray(value) ? value : [value]).map(String);
+        return new Promise(function (resolve) {
+          var done = function () { clearTimeout(t); delete w.onFilled; resolve(); }, t = setTimeout(done, 3000);
+          w.onFilled = done;
+          w.send({ type: "select", fieldId: fieldId, values: vals });
+        });
+      },
+      // automation: press the primary button (Next, or Submit on the last step); resolves when the form moves on, submits or refuses (or after 3s)
+      next: function () {
+        return new Promise(function (resolve) {
+          var done = function () { clearTimeout(t); delete w.onMoved; resolve(); }, t = setTimeout(done, 3000);
+          w.onMoved = done;
+          w.send({ type: "next" });
+        });
+      },
+      submit: function () { return w.next(); },
       skip: function () { w.send({ type: "skip" }); },
       goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
       // the host finished its host_step `id`: data (an object) is stored as the answer and Next is released

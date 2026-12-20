@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.6; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.7; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -177,8 +177,25 @@ export type EmbedOptions = {
    * `key` is your Lucida project key; `apiHost` your capture host if you proxy it. Needs the form's embedOrigins to list this page, and starts after statistics consent.
    */
   lucida?: { replay: boolean; key: string; apiHost?: string };
-  /** The respondent left a step: completed, skipped (every question on it skipped) or back. stepId is the section id. */
-  onStep?: (data: { stepId: string; fieldId?: string; action: "completed" | "skipped" | "back" }) => void;
+  /**
+   * The respondent left a step: completed, skipped (every question on it skipped) or back. stepId (= sectionId) is the section id.
+   * For a host stepper: `index` is the 0-based position of that section among the currently visible sections and `total` how many there are (both follow conditions, so `total` can change).
+   */
+  onStep?: (data: { stepId: string; sectionId: string; index: number; total: number; fieldId?: string; action: "completed" | "skipped" | "back" }) => void;
+  /**
+   * Local callback testing without a tunnel. Functions that stand in for the server callbacks (stepWebhook, finalizeWebhook, a field's validateUrl) and return the same verdict shapes.
+   * Honoured ONLY when this page is on http://localhost, http://127.0.0.1 or http://*.localhost AND `test: true` is set (the form is a test session); anywhere else they are ignored with a console.warn.
+   * The browser's verdict is UI feedback only: the server never reads it, so a real (non-test) submission is always judged by the server callbacks alone, and a test submit still calls them (use a reachable URL or leave them unset).
+   * Like onStepComplete/onBeforeSubmit, the page's origin must be in the form's embedOrigins. An explicit onStepComplete / onBeforeSubmit wins over `step` / `finalize`.
+   */
+  devCallbacks?: {
+    /** A validateUrl field was blurred: `{ ok: true, note? }` or `{ ok: false, message?, action?: { label, href } }`. */
+    validate?: (ctx: { fieldId: string; value: string; answers: Record<string, unknown> }) => { ok: boolean; note?: string; message?: string; action?: { label: string; href: string } } | Promise<{ ok: boolean; note?: string; message?: string; action?: { label: string; href: string } }>;
+    /** A section was completed: the same verdict as onStepComplete / the stepWebhook reply. */
+    step?: (ctx: { sectionId: string; answers: Record<string, unknown> }) => StepCompleteVerdict | Promise<StepCompleteVerdict>;
+    /** Before the submit is stored: the same verdict as onBeforeSubmit / the finalizeWebhook reply. */
+    finalize?: (ctx: { answers: Record<string, unknown> }) => BeforeSubmitVerdict | Promise<BeforeSubmitVerdict>;
+  };
   /** Funnel events for your own analytics (Lucida, PostHog, ...): form_step_viewed, form_step_completed, form_submit_failed, with formSlug, stepId and the A/B experimentId/variantId. */
   track?: (name: "form_step_viewed" | "form_step_completed" | "form_submit_failed", props: Record<string, unknown>) => void;
   /** Initial colour scheme (`scheme=`). Switch it later with widget.setColorScheme. Script attribute: data-color-scheme. */
@@ -226,6 +243,16 @@ export type EmbedWidget = {
   setReviewRows(rows: { label: string; value: string }[]): void;
   /** Like setValues, and resolves once the form has applied the answers (for automation; gives up waiting after 3 s). */
   fill(values: Record<string, unknown>): Promise<void>;
+  /**
+   * Automation without clicking inside the frame (inputs are covered by labels, host sticky headers intercept clicks): picks the option(s) of one field by choice id or value, driving the real inputs so every rule runs.
+   * A multi-choice ends with exactly `value`(s); a dropdown gets its value. Resolves once the form answers (3 s cap). Needs the page in embedOrigins.
+   * The DOM hooks are always on: every field wrapper has `data-ff-field="<fieldId>"` (`<section>.<row>.<id>` inside a repeatable section) and every option label has `data-ff-choice="<choiceId>"`.
+   */
+  select(fieldId: string, value: string | string[]): Promise<void>;
+  /** Presses the primary button (Next, or Submit on the last step); resolves when the form moves on, submits or refuses (3 s cap). Needs the page in embedOrigins. */
+  next(): Promise<void>;
+  /** Same as next(): on the last step it submits. */
+  submit(): Promise<void>;
   /** End the form as a skip (onSkip, form_skipped). */
   skip(): void;
   /** Move to a section when its conditions pass. */
@@ -235,7 +262,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.6";
+  version: "2.7.7";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
