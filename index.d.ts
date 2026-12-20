@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.9; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.10; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -144,7 +144,7 @@ export type EmbedOptions = {
   /** Fires once, when the visitor's arm is known (before or with onReady; also for holdout and forced `?variant=` visits). Not fired when no test applies. `reason`: "assigned" (new), "returning" (the same version as before), "forced" or "holdout". Not gated on consent. */
   onAssigned?: (data: { experimentId: string; variantId: string; reason: "assigned" | "returning" | "forced" | "holdout"; experiments: { experimentId: string; variantId: string }[] }) => void;
   /** `token`: a signed JWT (HS256, 10 minutes) with answers (choice answers as { id, label }), formId, versionId, submissionId and the verified hidden values. Verify it offline with verifySubmissionToken(token, identitySecret) from @formizeflow/sdk. Present when your workspace has an identity secret.  Return `false` (or a promise of `false`) when you take over from here: the ending screen is skipped. */
-  onSubmit?: (data: { submissionId: string; token?: string; paymentRequired?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string } }) => void | false | Promise<void | false>;
+  onSubmit?: (data: { submissionId: string; token?: string; paymentRequired?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string }; /** the A/B arm this visitor saw, when the form runs a test */ experiment?: { experimentId: string; variantId: string } }) => void | false | Promise<void | false>;
   /**
    * Asked after the form validates and before anything is stored. Resolve `{ ok: true }` to go on, or `{ errors: { [fieldId]: message } }` to refuse:
    * the form stays open, each message shows under its field, the first is focused, nothing is stored. `message` shows as a notice directly above the submit button (`errors` may be `{}` to refuse with only a notice); `action` adds a link to it (https only, opens in a new tab).
@@ -169,7 +169,7 @@ export type EmbedOptions = {
   /** Your draft id: the saved partial belongs to this key (one per draft), in this browser and, with a signed `uid`, on every device. */
   resumeKey?: string;
   /** `sectionId` and `title` name the section the visitor is on (keep your URL in sync with it). `review` is true while the review screen shows; it fires again with false when they go back or press Change. */
-  onProgress?: (data: { step: number; total: number; percent: number; review?: boolean; sectionId?: string; title?: string }) => void;
+  onProgress?: (data: { step: number; total: number; percent: number; review?: boolean; sectionId?: string; title?: string; experiment?: { experimentId: string; variantId: string } }) => void;
   /** `code` is "load_timeout" when the frame was not ready within loadTimeoutMs (fall back to your own page). */
   /**
    * A refused submit ({ status, code, errors: [{ path, code, max }] }, e.g. attributes.platforms too_big max 8000),
@@ -268,7 +268,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.9";
+  version: "2.7.10";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
@@ -311,7 +311,7 @@ export type NativeEvent =
   | { type: "step"; data: { index: number; fieldId: string; total: number } }
   | { type: "answer"; data: { fieldId: string; type: string; value?: unknown } }
   | { type: "complete" | "submit"; data: { submissionId: string; queued?: boolean; outcome: { passed?: boolean; outcomeId?: string; endingId?: string }; endingId?: string; durationMs?: number } }
-  | { type: "progress"; data: { step: number; total: number; percent: number; review?: boolean; sectionId?: string; title?: string } }
+  | { type: "progress"; data: { step: number; total: number; percent: number; review?: boolean; sectionId?: string; title?: string; experiment?: { experimentId: string; variantId: string } } }
   | { type: "request"; data: { requestId: string; action: string; params: Record<string, unknown>; fieldId?: string } }
   | { type: "resize"; data: { height: number } }
   | { type: "skip"; data: Record<string, never> }
