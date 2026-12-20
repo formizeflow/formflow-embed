@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.7; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.8; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -33,6 +33,8 @@ export type EmbedTrigger = {
   /** Fire at most once per browser session (sessionStorage). Default true. */
   once?: boolean;
 };
+/** An answer as the page hands it over: a plain value, a list, or row objects. */
+export type EmbedValue = string | number | boolean | (string | number | boolean | null | { [key: string]: unknown })[] | { [key: string]: unknown };
 export type EmbedOptions = {
   mode?: EmbedMode;
   baseUrl?: string;
@@ -43,7 +45,11 @@ export type EmbedOptions = {
   consent?: boolean | "granted" | "denied" | { statistics: boolean };
   /** What to assume while no consent signal exists (neither `consent`, setConsent() nor Cookie Munch): "held" (default) holds forwarded events until a grant; "granted" counts from the first view (opt-out regions); "denied" forwards nothing. Any real signal overrides it. Data attribute: data-consent-default. */
   consentDefault?: "granted" | "denied" | "held";
-  prefill?: Record<string, string | number | boolean>;
+  /**
+   * Opening answers by field id. Lists work too: tags and list fields take string[], a repeating_group takes row objects ([{ q: "...", a: "..." }], keys are the child field ids),
+   * and a file_upload with `uploadTo` takes files you already store: https URLs or { url, id?, name?, size?, mime? }.
+   */
+  prefill?: Record<string, EmbedValue>;
   hidden?: Record<string, string | number | boolean>;
   /** HMAC of `hidden` computed on YOUR server with signHiddenValues(secret, hidden) (never in the browser). Formize verifies it on submit, marks those hidden fields verified on the submission and refuses the submit when the values were changed. Script attribute: data-hidden-signature. */
   hiddenSignature?: string;
@@ -237,7 +243,7 @@ export type EmbedWidget = {
   setColorScheme(scheme: "light" | "dark" | "auto"): void;
   /** Show messages under fields after your own checks (the first is focused). `{}` clears them. Needs the page in embedOrigins. */
   setErrors(errors: Record<string, string>): void;
-  /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids. Needs the page in embedOrigins. */
+  /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids; tags, list, repeating_group rows and host-stored files take the same arrays as `prefill`. Needs the page in embedOrigins. */
   setValues(values: Record<string, unknown>): void;
   /** Set the extra rows on the review step ([{ label, value }], plain text; [] clears). Needs the page in embedOrigins. */
   setReviewRows(rows: { label: string; value: string }[]): void;
@@ -262,7 +268,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.7";
+  version: "2.7.8";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;

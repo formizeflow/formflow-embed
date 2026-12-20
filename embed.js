@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.7 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.8 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.7";
+  var VERSION = "2.7.8";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -300,7 +300,11 @@
     var hc = hostContext(o);
     if (hc.replay) p.set("hc_replay", hc.replay);
     if (hc.session) p.set("hc_session", hc.session);
-    put("prefill.", o.prefill);
+    // arrays and row objects (tags, repeating rows, stored files) travel in the fragment: no URL length cap, and never sent to a server
+    var flat = {}, lists = {}, hasLists = false;
+    Object.keys(o.prefill || {}).forEach(function (k) { var v = o.prefill[k]; if (v && typeof v === "object") { lists[k] = v; hasLists = true; } else flat[k] = v; });
+    put("prefill.", flat);
+    if (hasLists) { p.set("prefill_hash", "1"); u.hash = "ff_prefill=" + encodeURIComponent(JSON.stringify(lists)); }
     put("hidden.", o.hidden);
     // hiddenSignature = HMAC of the hidden values from YOUR server (signHiddenValues); hidden_keys names what it covers so the server can check exactly those
     if (o.hiddenSignature && o.hidden) { p.set("hidden_sig", String(o.hiddenSignature)); p.set("hidden_keys", Object.keys(o.hidden).filter(function (k) { return o.hidden[k] !== undefined && o.hidden[k] !== null; }).join(",")); }
