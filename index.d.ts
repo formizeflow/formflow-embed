@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.11; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.12; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -225,6 +225,7 @@ export type EmbedOptions = {
    */
   onUpload?: (file: { fieldId?: string; name: string; size: number; mime: string }) => { uploadUrl: string; method?: "PUT" | "POST"; headers?: Record<string, string>; url?: string; id?: string } | Promise<{ uploadUrl: string; method?: "PUT" | "POST"; headers?: Record<string, string>; url?: string; id?: string }>;
   /** An answer, with its value, for a non-sensitive field. Only when this page's origin is in the form's embedOrigins. */
+  /** value is the stored answer: a choice field gives the choice id (its `value` when set) as a string, a multi-select gives string[]; text and number fields give a string or number; an allowOther entry is the typed text. No value for sensitive, file_upload and signature fields. */
   onAnswer?: (data: { fieldId: string; type: string; value?: unknown }) => void;
   /** Every event the form records (view, start, field_view, field_answer, field_error, section_complete, complete, ...) as it happens, for your own analytics: `{ type, at, fieldId?, sectionId?, item? }`. Ids and times only, never answer values (use onAnswer). Not gated by the statistics consent (it goes to your own page), but, like onAnswer, only when this page's origin is in the form's embedOrigins. The first `view` fires before the host is listening: use onReady. */
   onEvent?: (e: { type: string; at: number; fieldId?: string; sectionId?: string; item?: string }) => void;
@@ -270,7 +271,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.11";
+  version: "2.7.12";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
