@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.10 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.11 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.10";
+  var VERSION = "2.7.11";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -107,6 +107,7 @@
       padding: "8% 12%", zIndex: "1", transition: "opacity .25s ease", pointerEvents: "none", boxSizing: "border-box",
     });
     var dark0 = wantsDark(w.opts.colorScheme); // known before the theme arrives: no light flash ahead of a dark frame
+    if (w.opts.loader && w.opts.loader.align === "top") ph.style.justifyContent = "flex-start"; // the skeleton or loaderHtml sits at the top of the reserved height
     if (dark0) ph.style.background = "#111113";
     if (w.opts._inherit && w.opts._inherit.bg) ph.style.background = w.opts._inherit.bg; // the host page's own background
     // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
@@ -352,6 +353,7 @@
     }
     var pr = payReturn(slug); // back from the provider: the frame opens on the payment result with its state kept
     if (pr) { p.set("payment", pr.payment); p.set("submission", pr.submission); if (pr.pt) p.set("pt", pr.pt); }
+    if (o.previewToken) p.set("preview", String(o.previewToken)); // from POST /api/v1/forms/{id}/preview-token: the form's draft, nothing stored
     if (o.editToken) p.set("edit", String(o.editToken)); // a signed edit token from your server (POST /api/v1/submissions/{id}/edit-link): the form opens with that response and a submit updates it
     if (o.keyHints === false) p.set("key_hints", "0"); // no A/B/C badges on choices; nothing else changes
     if (extra && extra.close) p.set("close", "1");

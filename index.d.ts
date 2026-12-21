@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.10; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.11; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -95,8 +95,8 @@ export type EmbedOptions = {
   maxWidth?: number;
   /** "host": the frame shows no submit or save failure UI; you show your own toast from the `error` event. */
   errorDisplay?: "host";
-  /** Skeleton shape: `sections` draws that many step pills above the bars. */
-  loader?: { style: "skeleton"; sections?: number };
+  /** Skeleton shape: `sections` draws that many step pills above the bars. `align: "top"` puts the skeleton (or your `loaderHtml`) at the top of the reserved height instead of the middle. */
+  loader?: { style?: "skeleton"; sections?: number; align?: "center" | "top" };
   /** Your own HTML for the loading state, used instead of the bars. It is inserted as-is on your page, so only pass markup you wrote. */
   loaderHtml?: string;
   /** Colour (#hex) of the loading skeleton. */
@@ -114,6 +114,8 @@ export type EmbedOptions = {
   skippable?: boolean;
   /** Where the top window goes when the form is completed (?ff_done=1) or skipped (?ff_skipped=1). http(s) or a path on the host site. Script attribute: data-return-url. */
   returnUrl?: string;
+  /** From `POST /api/v1/forms/{id}/preview-token` (your server, with an API key): the frame opens the form's current draft instead of the published version. Nothing is stored or counted: a submit shows the ending and saves nothing. */
+  previewToken?: string;
   /** A signed edit token from your server (POST /api/v1/submissions/{id}/edit-link, `token`; the form needs settings.respondentEdit). The form opens with that response's answers and a submit updates the same response (kept in its edit history, submission.edited fires). Needs the page in embedOrigins to be told the result. Hosted form: /f/<slug>?edit=<token>. */
   editToken?: string;
   /** Extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers. Same as widget.setReviewRows. Needs the page in embedOrigins. */
@@ -268,7 +270,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.10";
+  version: "2.7.11";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
