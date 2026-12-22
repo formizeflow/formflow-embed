@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.13 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.14 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.13";
+  var VERSION = "2.7.14";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -483,7 +483,16 @@
             break;
           // a host_step field opened: draw your content, then widget.completeStep(id, data). `slot` is the reserved area inside the frame; info.complete(data) is the same call.
           case "step_enter":
-            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); } });
+            if (o.onStepEnter) {
+              var sl = (w.slots = w.slots || {})[data.id] = { fns: [] };
+              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              o.onStepEnter(data.id, sl.info);
+            }
+            break;
+          // the host_step slot moved or resized (window resize, rotation, setHeight): info.slot is updated and info.onSlot listeners run
+          case "step_slot":
+            var cur = w.slots && w.slots[data.id];
+            if (cur) { cur.info.slot = data.slot; cur.fns.forEach(function (fn) { try { fn(data.slot); } catch (e) { /* the host's own error */ } }); }
             break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
