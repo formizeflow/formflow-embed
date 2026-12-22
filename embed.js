@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.12 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.13 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.12";
+  var VERSION = "2.7.13";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -483,7 +483,7 @@
             break;
           // a host_step field opened: draw your content, then widget.completeStep(id, data). `slot` is the reserved area inside the frame; info.complete(data) is the same call.
           case "step_enter":
-            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); } });
+            if (o.onStepEnter) o.onStepEnter(data.id, { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); } });
             break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at

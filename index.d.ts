@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.12; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.13; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -218,7 +218,7 @@ export type EmbedOptions = {
    * A `host_step` field opened (a step the form draws the chrome for and you draw the content of). Render it, then call widget.completeStep(id, data) or info.complete(data).
    * `slot` is the rectangle the form reserved inside the frame (x, y from the frame's top-left, px). Needs this page's origin in the form's embedOrigins. Not available in app WebViews (the step passes and reports formflow_fallback).
    */
-  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void }) => void;
+  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void }) => void;
   /**
    * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
    * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
@@ -271,7 +271,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.12";
+  version: "2.7.13";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
