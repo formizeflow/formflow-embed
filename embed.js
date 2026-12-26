@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.14 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.15 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.14";
+  var VERSION = "2.7.15";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -782,8 +782,15 @@
       addPlaceholder(w, wrap);
       el.appendChild(wrap);
       if (!s.height) reserveHeight(w, f.clientWidth || el.clientWidth, function (px) { f.style.height = px + "px"; });
-      w.resize = function (px) { if (!s.height) f.style.height = px + "px"; };
-      w.destroy = function () { wrap.remove(); drop(w); };
+      // grow at once (nothing is ever clipped); shrink only once the height has held for 180ms, so a step change does not bounce the page through its in-between heights
+      var shrinkT = 0;
+      w.resize = function (px) {
+        if (s.height) return;
+        global.clearTimeout(shrinkT);
+        if (px >= (parseFloat(f.style.height) || 0)) f.style.height = px + "px";
+        else shrinkT = global.setTimeout(function () { f.style.height = px + "px"; }, 180);
+      };
+      w.destroy = function () { global.clearTimeout(shrinkT); wrap.remove(); drop(w); };
       return w;
     }
     var cleanups = [];
