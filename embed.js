@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.15 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.16 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.15";
+  var VERSION = "2.7.16";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -110,6 +110,7 @@
     if (w.opts.loader && w.opts.loader.align === "top") ph.style.justifyContent = "flex-start"; // the skeleton or loaderHtml sits at the top of the reserved height
     if (dark0) ph.style.background = "#111113";
     if (w.opts._inherit && w.opts._inherit.bg) ph.style.background = w.opts._inherit.bg; // the host page's own background
+    if (typeof w.opts.loaderBackground === "string" && w.opts.loaderBackground.length < 100) ph.style.background = w.opts.loaderBackground; // your card colour, so the loader is not a visible rectangle (dark mode)
     // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
     if (typeof w.opts.loaderHtml === "string") { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
     // loader.sections: a row of that many step pills above the bars
@@ -133,9 +134,11 @@
       if (dark) c = Object.assign({}, c, t.dark && t.dark.colors); // theme.dark deep-merges over the light colours
       if (dark && !(t.dark && t.dark.colors && t.dark.colors.background)) c = Object.assign({}, c, { background: "#111113", muted: "#3f3f46" });
       if (typeof w.opts.loaderHtml === "string") return;
-      if (c.background) ph.style.background = c.background;
+      if (c.background && typeof w.opts.loaderBackground !== "string") ph.style.background = c.background;
       Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = c.muted || c.border || c.text || "#cbd5e1"; b.style.opacity = ".3"; });
       if (w.opts.transparent) ph.style.background = "transparent";
+      if (t.motion === "none") Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.animation = "none"; }); // theme.motion "none": no pulse
+      if (w.iframe && t.motion === "none") w.iframe.style.transition = "none"; // and no height animation
       if (/^#[0-9a-f]{3,8}$/i.test(w.opts.loaderColor || "")) Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = w.opts.loaderColor; });
     });
   }
