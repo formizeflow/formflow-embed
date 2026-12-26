@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.17; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.18; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -6,6 +6,8 @@ export type HostEnding = { id?: string; title?: string; text?: string; link?: { 
 /** onStepComplete result: go on (merge `hidden` values for the form's hidden fields and `values` by field id), or stay on the step with field errors and/or a notice (optional https link). */
 export type StepCompleteVerdict = { ok: true; hidden?: Record<string, string>; values?: Record<string, unknown> } | { errors?: Record<string, string>; message?: string; action?: { label: string; href: string } };
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
+/** One block of `loader.shape`. `width` and `height` are px numbers or "%"/"px" strings; `count` repeats the bar (cards default 3); `columns` lays the repeats in a grid. */
+export type LoaderBlock = { type: "title" | "text" | "field" | "cards" | "button" | "host"; width?: number | string; height?: number | string; count?: number; columns?: number };
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
   position?: "bottom-right" | "bottom-left";
@@ -35,8 +37,14 @@ export type EmbedTrigger = {
 };
 /** An answer as the page hands it over: a plain value, a list, or row objects. */
 export type EmbedValue = string | number | boolean | (string | number | boolean | null | { [key: string]: unknown })[] | { [key: string]: unknown };
+/** The form's Back/Next row, reported on every change. */
+export type EmbedNavState = { visible: boolean; nextDisabled: boolean; busy: boolean; canBack: boolean; nextLabel: string };
 export type EmbedOptions = {
+  /** Draw your own Back and Next (with settings.hideNav): call widget.next() and widget.back(). */
+  onNav?: (state: EmbedNavState) => void;
+  /** How the form is shown. Default "inline". */
   mode?: EmbedMode;
+  /** Origin serving the forms. Default: where embed.js was loaded from. */
   baseUrl?: string;
   /** Form language, passed to the frame as ?lang=. */
   locale?: string;
@@ -77,8 +85,11 @@ export type EmbedOptions = {
   keyHints?: boolean;
   /** Reserve the form's expected height (GET /api/v1/public/forms/{slug}/height, an estimate from the definition at this container width) until the frame reports its own; the loading skeleton fills it. Set false to skip. Default true (inline mode). */
   reserveHeight?: boolean;
-  /** Animate the frame height (200 ms) when the form reports a new one (inline, auto height). Default true; always off under prefers-reduced-motion. */
-  animateHeight?: boolean;
+  /**
+   * Animate the frame height when the form reports a new one (inline, auto height). Default true: 200 ms ease. `{ duration, easing }` sets your own (duration 0-2000 ms)
+   * and wins over theme.motionElements.height. Off under prefers-reduced-motion unless the form sets theme.respectReducedMotion: false.
+   */
+  animateHeight?: boolean | { duration?: number; easing?: "ease" | "linear" | "ease-in" | "ease-out" | "ease-in-out" };
   /** Reserved height in px you already know (skips the request). */
   expectedHeight?: number;
   /** Set false to skip the theme-matched loading skeleton. */
@@ -89,20 +100,42 @@ export type EmbedOptions = {
   hideFooter?: boolean;
   /** Transparent page background so the form blends into the host page. */
   transparent?: boolean;
-  /** Outer padding of the form in px (0 = flush with your own box). */
-  padding?: number;
+  /** Outer padding of the form in px (0 = flush with your own box), one number or per side (a side you leave out is 0). Each value is a whole number 0-200. */
+  padding?: number | { top?: number; right?: number; bottom?: number; left?: number };
   /** Widest the form grows, in px (for example 1024). */
   maxWidth?: number;
   /** "host": the frame shows no submit or save failure UI; you show your own toast from the `error` event. */
   errorDisplay?: "host";
   /** Skeleton shape: `sections` draws that many step pills above the bars. `align: "top"` puts the skeleton (or your `loaderHtml`) at the top of the reserved height instead of the middle. */
-  loader?: { style?: "skeleton"; sections?: number; align?: "center" | "top" };
+  loader?: {
+    style?: "skeleton";
+    sections?: number;
+    align?: "center" | "top";
+    /** Your own skeleton, top to bottom (at most 20 blocks), instead of the three default bars. */
+    shape?: LoaderBlock[];
+    /** Bar animation; "pulse" by default. Off under reduced motion and theme.motion "none". */
+    animation?: "pulse" | "shimmer" | "none";
+    /** One animation cycle in ms (default 1400). */
+    duration?: number;
+    /** Bar corner radius in px (default 8). */
+    radius?: number;
+    /** Keep the loader at least this long once shown. It then appears after 100ms, so a frame that is ready sooner shows no loader. */
+    minVisibleMs?: number;
+    /** Fade-out time in ms (default 250). */
+    fadeMs?: number;
+    /** Setting any of these three shows a message and a Retry button (reloads the frame) when the form is not ready in time. timeoutMs defaults to 10000. */
+    timeoutMs?: number;
+    timeoutText?: string;
+    retryLabel?: string;
+  };
   /** Your own HTML for the loading state, used instead of the bars. It is inserted as-is on your page, so only pass markup you wrote. */
   loaderHtml?: string;
   /** Colour (#hex) of the loading skeleton. */
   loaderColor?: string;
   /** Background of the loader while the form loads (any CSS colour). Default: the form's background. Set it to your card colour so the loader never shows as a rectangle, e.g. in dark mode. */
   loaderBackground?: string;
+  /** Extra iframe permissions, off by default: needed only when a host_step contentAllow uses them. */
+  allowFeatures?: ("microphone" | "payment" | "fullscreen")[];
   respondent?: Record<string, string | number | boolean>;
   /** Stable user id of your product; the server uses it for experiments and resume. Defaults to the id passed to identify(). */
   uid?: string;
@@ -137,11 +170,15 @@ export type EmbedOptions = {
   analyticsDistinctId?: string;
   /** Links each submission and partial to the host's session (shown as "Host session" in the dashboard). Defaults to window.lucida getReplayUrl()/getSessionId() when present (best effort; a promised URL only reaches widgets created after it settles). replayUrl must be https. */
   hostContext?: { replayUrl?: string; sessionId?: string };
+  /** false = the frame keeps its height; the form fills it and scrolls inside. Default true. Script attribute: data-auto-height="false". */
   autoResize?: boolean;
   /** How the frame height follows the content: "grow" (default) never shrinks below the tallest step seen in the session, so steps cause no layout shift; "fit" follows every step. Inline frames have no inner scrollbar; height changes animate. */
   heightMode?: "grow" | "fit";
+  /** Label of the button that opens a non-inline form. */
   buttonText?: string;
+  /** Accessible name of the frame and dialog. Default "Form". */
   title?: string;
+  /** Size and placement of the frame, dialog or launcher. */
   styles?: EmbedStyles;
   /** The form is ready. `ms` is the time from creating the frame. `formId` and `versionId` name what was rendered; `experimentId` and `variantId` name the arm; they and `experiments` (every overlapping test the visitor is in) are undefined when no test applies. First-party data for your page: not gated on consent. */
   onReady?: (data: { ms: number; from: "network"; slug: string; formId?: string; versionId?: string; experimentId?: string; variantId?: string; experiments?: { experimentId: string; variantId: string }[] }) => void;
@@ -220,7 +257,9 @@ export type EmbedOptions = {
    * A `host_step` field opened (a step the form draws the chrome for and you draw the content of). Render it, then call widget.completeStep(id, data) or info.complete(data).
    * `slot` is the rectangle the form reserved inside the frame (x, y from the frame's top-left, px). Needs this page's origin in the form's embedOrigins. Not available in app WebViews (the step passes and reports formflow_fallback).
    */
-  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
+  /** `settings.aside` with content "host": the empty panel's rectangle inside the frame (again when it moves or resizes; null when the panel is gone). Draw your own content over it. */
+  onAsideSlot?: (slot: { x: number; y: number; width: number; height: number } | null) => void;
+  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** move keyboard focus to what follows the slot (the Next button when nothing else does) */ focusNext(): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
   /**
    * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
    * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
@@ -237,11 +276,42 @@ export type EmbedOptions = {
   /** `route` is the in-app route of an ending call to action (ctaRoute or ctas[].route; url is "" when only a route is set); `ctaIndex` is the position in ending.ctas. */
   onRedirect?: (data: { url: string; route?: string; ctaIndex?: number; target: "top" | "blank" | "self" }) => void;
   onClose?: () => void;
+  /** The visitor entered or left a section (index among the visible sections; not the cover, review or ending). */
+  onSectionEnter?: (data: { sectionId: string; index: number }) => void;
+  onSectionLeave?: (data: { sectionId: string; index: number }) => void;
+  /** A server- or url-sourced choice list is being fetched / has settled (`count` = options now shown; a failed fetch keeps the earlier ones). */
+  onChoicesLoading?: (data: { fieldId: string }) => void;
+  onChoicesLoaded?: (data: { fieldId: string; count: number }) => void;
+  /** A validateUrl field check started / finished. */
+  onValidateStart?: (data: { fieldId: string }) => void;
+  onValidateEnd?: (data: { fieldId: string; ok: boolean }) => void;
+  /** The frame height in px: the applied height, or the content height with autoResize false. */
+  onHeightChange?: (data: { height: number }) => void;
+  /** The loading skeleton was removed (never fires with placeholder: false). */
+  onLoaderHidden?: () => void;
   /** The visitor pressed Skip (needs `skippable`). Without a handler or returnUrl the embed closes. */
   onSkip?: (data: Record<string, never>) => void;
 };
+/** A partial theme definition (the form schema's `theme`); customCss and customFonts cannot be set live. */
+export type EmbedThemePatch = {
+  colors?: Record<string, string>;
+  tokens?: Record<string, unknown>;
+  parts?: Record<string, unknown>;
+  dark?: { colors?: Record<string, string>; tokens?: Record<string, unknown>; parts?: Record<string, unknown>; [key: string]: unknown };
+  [key: string]: unknown;
+};
 export type EmbedWidget = {
   iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void;
+  /** Change the look without a reload: a partial theme, deep-merged over the form's own and earlier calls (`dark` merges into theme.dark). An invalid patch is dropped whole and reported to onError ({ code: "theme_invalid" }). Needs the page in embedOrigins. */
+  setTheme(theme: EmbedThemePatch): void;
+  /** setTheme limited to colors, tokens, parts and dark. */
+  setTokens(tokens: Pick<EmbedThemePatch, "colors" | "tokens" | "parts" | "dark">): void;
+  /** Change presentational settings without a reload (onError { code: "settings_invalid" } otherwise). Needs the page in embedOrigins. */
+  setSettings(settings: { showProgress?: boolean; showStepLabel?: boolean; showOkIcon?: boolean; hotkeys?: boolean; nextLabel?: string; submitLabel?: string }): void;
+  /** The theme the form draws right now (form theme, theme rules, then your setTheme). Rejects after 10 s without an answer. */
+  getResolvedTheme(): Promise<Record<string, unknown> | null>;
+  /** The createWidget options as resolved (defaults applied), without functions. */
+  options(): EmbedOptions;
   /** Live host state: every condition, visibleWhen and statusKey re-evaluates; null removes an attribute. A section the visitor is on that turns hidden advances at once. */
   setAttributes(attrs: Record<string, string | number | boolean | null>): void;
   /** Switch the colour scheme at run time: "light" and "dark" pin the form (its document gets color-scheme: light or dark whatever the visitor's OS says); "auto" follows the visitor's OS. */
@@ -262,6 +332,8 @@ export type EmbedWidget = {
   select(fieldId: string, value: string | string[]): Promise<void>;
   /** Presses the primary button (Next, or Submit on the last step); resolves when the form moves on, submits or refuses (3 s cap). Needs the page in embedOrigins. */
   next(): Promise<void>;
+  /** Same as the form's Back button; resolves when the form moves (or after 3s). */
+  back(): Promise<void>;
   /** Same as next(): on the last step it submits. */
   submit(): Promise<void>;
   /** End the form as a skip (onSkip, form_skipped). */
@@ -273,7 +345,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.17";
+  version: "2.7.18";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
@@ -335,3 +407,10 @@ export type OnboardingDecision = {
   definition?: unknown;
   resume?: Record<string, unknown> | null;
 };
+
+/** Messages a host_step `contentUrl` page posts to the form: parent.postMessage(message, "*"). */
+export type FormizeHeightMessage = { type: "formize:height"; /** 40-6000 px */ height: number };
+export type FormizeCompleteMessage = { type: "formize:complete"; /** stored as the answer, 32 KB at most; an object */ data?: Record<string, unknown> };
+/** Releases a waitForReady step. */
+export type FormizeReadyMessage = { type: "formize:ready" };
+export type FormizeFrameMessage = FormizeHeightMessage | FormizeCompleteMessage | FormizeReadyMessage;

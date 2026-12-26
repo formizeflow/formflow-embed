@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.17 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.18 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.17";
+  var VERSION = "2.7.18";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -94,52 +94,145 @@
   function wantsDark(cs) {
     return cs === "dark" || (cs === "auto" && !!(global.matchMedia && global.matchMedia("(prefers-color-scheme: dark)").matches));
   }
+  // loader.shape: default [width, height] per block type
+  var SHAPES = { title: ["60%", 28], text: ["90%", 14], field: ["100%", 44], cards: ["100%", 120], button: ["30%", 44], host: ["100%", 240] };
+  function num(v, fallback, max) { return typeof v === "number" && v >= 0 ? Math.min(v, max) : fallback; }
+  // a px number, or a "12px" / "50%" string; anything else is the fallback
+  function size(v, fallback) { return typeof v === "string" && /^\d{1,4}(\.\d+)?(px|%)$/.test(v) ? v : num(v, fallback, 2000); }
+  // timing from animateHeight: {duration, easing} or theme.motionElements: only bounded numbers and listed easings reach CSS
+  var EASE = ["ease", "linear", "ease-in", "ease-out", "ease-in-out"];
+  function easing(e, fallback) { return EASE.indexOf(e) >= 0 ? e : fallback; }
+  // the auto-height frame's transition; the animateHeight option wins over theme.motionElements.height
+  function heightMotion(w, theme) {
+    var o = w.opts, m = (theme && theme.motionElements && theme.motionElements.height) || {};
+    var own = typeof o.animateHeight === "object" && o.animateHeight ? o.animateHeight : null;
+    var reduced = (!theme || theme.respectReducedMotion !== false) && global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var on = o.animateHeight !== false && !reduced && (own || (m.enabled !== false && !(theme && theme.motion === "none")));
+    var t = own || m;
+    var plain = t.duration === undefined && t.easing === undefined && t.delay === undefined;
+    w.iframe.style.transition = !on ? "none" : plain ? "height .2s ease" : "height " + num(t.duration, 200, 2000) + "ms " + easing(t.easing, "ease") + " " + num(t.delay, 0, 2000) + "ms";
+  }
   function addPlaceholder(w, parent) {
     if (w.opts.placeholder === false) return;
     if (!styled) {
       styled = true;
       var st = h("style");
-      st.textContent = "@keyframes ffpulse{0%,100%{opacity:.35}50%{opacity:.85}}@media (prefers-reduced-motion:reduce){[data-formflow-placeholder] i{animation:none!important}}";
+      st.textContent = "@keyframes ffpulse{0%,100%{opacity:.35}50%{opacity:.85}}@keyframes ffshimmer{from{background-position:200% 0}to{background-position:-200% 0}}@media (prefers-reduced-motion:reduce){[data-formflow-placeholder] i{animation:none!important;background-image:none!important}}";
       doc.head.appendChild(st);
     }
+    var lo = w.opts.loader || {};
+    var anim = lo.animation === "shimmer" || lo.animation === "none" ? lo.animation : "pulse";
+    var dur = num(lo.duration, 0, 60000) || 1400, radius = num(lo.radius, 8, 999) + "px";
+    var fade = num(lo.fadeMs, 250, 5000), minMs = num(lo.minVisibleMs, 0, 60000);
+    var timeoutUi = lo.timeoutMs !== undefined || lo.timeoutText !== undefined || lo.retryLabel !== undefined;
     var ph = h("div", { "aria-hidden": "true", "data-formflow-placeholder": "" }, {
-      position: "absolute", inset: "0", background: "#fff", display: "flex", flexDirection: "column", justifyContent: "center", gap: "16px",
-      padding: "8% 12%", zIndex: "1", transition: "opacity .25s ease", pointerEvents: "none", boxSizing: "border-box",
+      position: "absolute", inset: "0", background: "#fff", display: "flex", flexDirection: "column", justifyContent: "center", gap: "16px", overflow: "hidden",
+      padding: "8% 12%", zIndex: "1", transition: "opacity " + fade + "ms ease", pointerEvents: "none", boxSizing: "border-box",
     });
     var dark0 = wantsDark(w.opts.colorScheme); // known before the theme arrives: no light flash ahead of a dark frame
-    if (w.opts.loader && w.opts.loader.align === "top") ph.style.justifyContent = "flex-start"; // the skeleton or loaderHtml sits at the top of the reserved height
+    if (lo.align === "top") ph.style.justifyContent = "flex-start"; // the skeleton or loaderHtml sits at the top of the reserved height
     if (dark0) ph.style.background = "#111113";
     if (w.opts._inherit && w.opts._inherit.bg) ph.style.background = w.opts._inherit.bg; // the host page's own background
     if (typeof w.opts.loaderBackground === "string" && w.opts.loaderBackground.length < 100) ph.style.background = w.opts.loaderBackground; // your card colour, so the loader is not a visible rectangle (dark mode)
+    var custom = typeof w.opts.loaderHtml === "string";
     // loaderHtml is the host page's own markup, so it is safe to set here; it replaces the bars
-    if (typeof w.opts.loaderHtml === "string") { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
+    if (custom) { ph.innerHTML = w.opts.loaderHtml; ph.style.background = "transparent"; ph.style.padding = "0"; }
+    var bar = function (style) {
+      var b = h("i", null, merge({ display: "block", flexShrink: "0", borderRadius: radius, backgroundColor: "#cbd5e1" }, style));
+      if (anim === "pulse") b.style.animation = "ffpulse " + dur + "ms ease-in-out infinite";
+      if (anim === "shimmer") {
+        b.style.backgroundImage = "linear-gradient(90deg,transparent 30%,rgba(255,255,255,.8) 50%,transparent 70%)";
+        b.style.backgroundSize = "200% 100%";
+        b.style.animation = "ffshimmer " + dur + "ms linear infinite";
+      }
+      return b;
+    };
     // loader.sections: a row of that many step pills above the bars
-    var nSteps = w.opts.loader && w.opts.loader.style === "skeleton" ? Math.min(12, Number(w.opts.loader.sections) || 0) : 0;
-    if (nSteps && typeof w.opts.loaderHtml !== "string") {
-      var row = h("div", null, { display: "flex", gap: "8px" });
-      for (var si = 0; si < nSteps; si++) row.appendChild(h("i", null, { display: "block", flex: "1", height: "8px", borderRadius: "999px", background: "#cbd5e1", animation: "ffpulse 1.4s ease-in-out infinite" }));
+    var nSteps = lo.style === "skeleton" ? Math.min(12, Number(lo.sections) || 0) : 0;
+    if (nSteps && !custom) {
+      var row = h("div", null, { display: "flex", gap: "8px", flexShrink: "0" });
+      for (var si = 0; si < nSteps; si++) row.appendChild(bar({ flex: "1", height: "8px", borderRadius: "999px" }));
       ph.appendChild(row);
     }
-    var bars = (typeof w.opts.loaderHtml === "string" ? [] : [["46%", "22px"], ["78%", "44px"], ["30%", "44px"]]).map(function (d) {
-      var b = h("i", null, { display: "block", width: d[0], height: d[1], borderRadius: "8px", background: "#cbd5e1", animation: "ffpulse 1.4s ease-in-out infinite" });
-      ph.appendChild(b);
-      return b;
+    var shape = Array.isArray(lo.shape) && lo.shape.length ? lo.shape.slice(0, 20) : [{ type: "title", width: "46%", height: 22 }, { type: "field", width: "78%" }, { type: "button" }];
+    if (!custom) shape.forEach(function (s) {
+      var d = s && Object.prototype.hasOwnProperty.call(SHAPES, s.type) ? SHAPES[s.type] : null;
+      if (!d) return;
+      var n = Math.floor(num(s.count, s.type === "cards" ? 3 : 1, 12)) || 1;
+      var cols = Math.floor(num(s.columns, s.type === "cards" ? Math.min(n, 3) : 1, 6)) || 1;
+      var width = css(size(s.width, d[0])), height = css(size(s.height, d[1]));
+      if (n === 1 && cols === 1) return ph.appendChild(bar({ width: width, height: height }));
+      var grid = h("div", null, { display: "grid", gap: "12px", flexShrink: "0", width: width, gridTemplateColumns: "repeat(" + cols + ",minmax(0,1fr))" });
+      for (var i = 0; i < n; i++) grid.appendChild(bar({ height: height }));
+      ph.appendChild(grid);
     });
     parent.appendChild(ph);
-    var gone = false;
-    w.hidePlaceholder = function () { if (gone) return; gone = true; ph.style.opacity = "0"; global.setTimeout(function () { ph.remove(); }, 300); };
-    global.setTimeout(w.hidePlaceholder, 10000);
+    var gone = false, shownAt = 0, showT, msg = null, colors = null;
+    var removed = function () { ph.remove(); try { (w.opts.onLoaderHidden || noop)(); } catch (e) { hostThrew(w, e); } };
+    var fadeOut = function () { ph.style.opacity = "0"; global.setTimeout(removed, fade + 50); };
+    // minVisibleMs: show nothing for 100ms (a frame ready by then never flashes a loader), then keep it at least that long
+    if (minMs) {
+      ph.style.visibility = "hidden";
+      showT = global.setTimeout(function () { ph.style.visibility = ""; ph.style.pointerEvents = "auto"; shownAt = Date.now(); }, 100);
+    }
+    var hide = w.hidePlaceholder = function () {
+      if (gone) return;
+      gone = true;
+      if (!minMs || msg) return fadeOut();
+      if (!shownAt) { global.clearTimeout(showT); removed(); return; }
+      global.setTimeout(fadeOut, Math.max(0, minMs - (Date.now() - shownAt)));
+    };
+    // the frame never became ready: a message and a Retry button that reloads it
+    var fail = function () {
+      if (gone || w.ready || w.destroyed) return;
+      global.clearTimeout(showT);
+      var bg = ph.style.background;
+      [].forEach.call(ph.children, function (n) { n.style.visibility = "hidden"; });
+      ph.style.visibility = ""; ph.style.pointerEvents = "auto"; ph.removeAttribute("aria-hidden");
+      var accent = w.opts.loaderColor || (colors && colors.primary) || "currentColor";
+      msg = h("div", { role: "alert" }, {
+        position: "absolute", inset: "0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "12px", padding: "16px", textAlign: "center",
+        background: bg === "transparent" ? "" : bg, color: (colors && colors.text) || (wantsDark(w.opts.colorScheme) ? "#f4f4f5" : "#18181b"),
+      });
+      var text = h("p", null, { margin: "0" });
+      text.textContent = String(lo.timeoutText || "This form is taking too long to load.");
+      var btn = h("button", { type: "button" }, { font: "inherit", color: "inherit", background: "transparent", border: "2px solid", borderColor: accent, borderRadius: radius, minHeight: "44px", padding: "8px 20px", cursor: "pointer" });
+      btn.textContent = String(lo.retryLabel || "Retry");
+      btn.addEventListener("click", function () {
+        var f = w.iframe;
+        if (!f || !f.parentNode) return;
+        msg.remove(); msg = null;
+        [].forEach.call(ph.children, function (n) { n.style.visibility = ""; });
+        ph.style.pointerEvents = "none"; ph.setAttribute("aria-hidden", "true");
+        w.ready = false; w.t0 = Date.now();
+        var p = f.parentNode, next = f.nextSibling; p.removeChild(f); p.insertBefore(f, next); // re-inserting an iframe reloads it (re-setting a src with a #fragment would not)
+        arm();
+      });
+      msg.appendChild(text); msg.appendChild(btn); ph.appendChild(msg);
+    };
+    var arm = function () { global.setTimeout(fail, num(lo.timeoutMs, 10000, 600000) || 10000); };
+    if (!timeoutUi) global.setTimeout(hide, 10000);
+    else if (typeof global.IntersectionObserver === "function") { var io = new global.IntersectionObserver(function (es) { if (es[0] && es[0].isIntersecting) { io.disconnect(); arm(); } }); io.observe(ph); } else arm(); // a lazy frame below the fold has not started loading
     themeFor(w, function (t) {
       var c = t.colors, dark = wantsDark(w.opts.colorScheme || t.colorScheme);
       if (dark) c = Object.assign({}, c, t.dark && t.dark.colors); // theme.dark deep-merges over the light colours
       if (dark && !(t.dark && t.dark.colors && t.dark.colors.background)) c = Object.assign({}, c, { background: "#111113", muted: "#3f3f46" });
-      if (typeof w.opts.loaderHtml === "string") return;
+      colors = c;
+      if (w.iframe && w.noScroll) heightMotion(w, t);
+      if (custom) return;
       if (c.background && typeof w.opts.loaderBackground !== "string") ph.style.background = c.background;
-      Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = c.muted || c.border || c.text || "#cbd5e1"; b.style.opacity = ".3"; });
+      var bars = ph.querySelectorAll("i");
+      var color = /^#[0-9a-f]{3,8}$/i.test(w.opts.loaderColor || "") ? w.opts.loaderColor : c.muted || c.border || c.text || "#cbd5e1";
+      [].forEach.call(bars, function (b) { b.style.backgroundColor = color; b.style.opacity = anim === "shimmer" ? ".5" : ".3"; });
       if (w.opts.transparent) ph.style.background = "transparent";
-      if (t.motion === "none") Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.animation = "none"; }); // theme.motion "none": no pulse
-      if (w.iframe && t.motion === "none") w.iframe.style.transition = "none"; // and no height animation
-      if (/^#[0-9a-f]{3,8}$/i.test(w.opts.loaderColor || "")) Array.prototype.forEach.call(ph.querySelectorAll("i"), function (b) { b.style.background = w.opts.loaderColor; });
+      if (t.motion === "none") [].forEach.call(bars, function (b) { b.style.animation = "none"; b.style.backgroundImage = "none"; }); // theme.motion "none": no pulse or shimmer
+      var lm = (t.motionElements && t.motionElements.loader) || {};
+      if (lm.enabled === false) [].forEach.call(bars, function (b) { b.style.animation = "none"; b.style.backgroundImage = "none"; });
+      else [].forEach.call(bars, function (b) {
+        if (lo.duration === undefined && lm.duration !== undefined) b.style.animationDuration = num(lm.duration, 1400, 2000) + "ms";
+        if (lm.easing) b.style.animationTimingFunction = easing(lm.easing, "");
+        if (lm.delay !== undefined) b.style.animationDelay = num(lm.delay, 0, 2000) + "ms";
+      });
     });
   }
 
@@ -275,6 +368,12 @@
     var a = o.prefill && Object.keys(o.prefill).length ? encodeURIComponent(JSON.stringify(o.prefill)) : "";
     return a && a.length <= 1500 ? "&answers=" + a : "";
   }
+  // contentAllow on a host_step can only pass on what this frame has: the extra features are opt-in per widget (allowFeatures)
+  function extraAllow(o) {
+    var ok = { microphone: 1, payment: 1, fullscreen: 1 }, out = "";
+    (Array.isArray(o.allowFeatures) ? o.allowFeatures : []).forEach(function (f) { if (ok[f] === 1) { out += "; " + f; ok[f] = 0; } });
+    return out;
+  }
   function reserveHeight(w, width, apply) {
     var o = w.opts;
     if (o.reserveHeight === false) return;
@@ -331,6 +430,7 @@
     if (o.hideFooter) p.set("hideFooter", "1");
     if (o.transparent) p.set("transparent", "1");
     if (typeof o.padding === "number") p.set("padding", String(o.padding));
+    else if (o.padding && typeof o.padding === "object") p.set("padding", ["top", "right", "bottom", "left"].map(function (k) { return o.padding[k] || 0; }).join(",")); // "t,r,b,l"
     if (typeof o.maxWidth === "number") p.set("maxWidth", String(o.maxWidth));
     if (o.errorDisplay === "host") p.set("errors", "host");
     if (o.autoResize === false || (o.styles && o.styles.height) || o.mode === "fullscreen" || o.mode === "drawer" || o.mode === "slider") p.set("autoHeight", "0"); // a fixed-height frame: the form fills it instead of shrink-wrapping
@@ -425,7 +525,7 @@
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
-          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
+          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.looks || []).forEach(w.send); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
             assigned(w, data);
             if (o.reviewRows) w.send({ type: "reviewRows", rows: o.reviewRows });
             if (w.payRet) { // returned from the provider: tell the page once, then take the params off the address
@@ -435,11 +535,24 @@
             }
             (o.onReady || noop)({ ms: Date.now() - (w.t0 || Date.now()), from: "network", slug: data.slug || w.slug, formId: data.formId, versionId: data.versionId, experimentId: data.experimentId, variantId: data.variantId, experiments: data.experiments }); break;
           case "resize":
+            var shown = data.height;
             if (o.autoResize !== false && typeof data.height === "number") {
-              w.resize(heightFor(w, Math.max(120, Math.min(data.height, 20000))));
+              shown = heightFor(w, Math.max(120, Math.min(data.height, 20000)));
+              w.resize(shown);
               // past the clamp the frame scrolls itself so the rest of a very tall form stays reachable
               if (w.iframe && w.noScroll) w.iframe.setAttribute("scrolling", data.height > 20000 ? "auto" : "no");
             }
+            if (typeof shown === "number" && shown !== w.lastHeight) { w.lastHeight = shown; (o.onHeightChange || noop)({ height: shown }); }
+            break;
+          case "section_enter": (o.onSectionEnter || noop)(data); break;
+          case "section_leave": (o.onSectionLeave || noop)(data); break;
+          case "choices_loading": (o.onChoicesLoading || noop)(data); break;
+          case "choices_loaded": (o.onChoicesLoaded || noop)(data); break;
+          case "validate_start": (o.onValidateStart || noop)(data); break;
+          case "validate_end": (o.onValidateEnd || noop)(data); break;
+          case "themeResult":
+            var ask = w.themeAsks && w.themeAsks[data.requestId];
+            if (ask) ask(data.theme || null);
             break;
           case "progress":
             if (data.sectionId !== w.lastStep || data.step !== w.lastIndex) { w.lastStep = data.sectionId; w.lastIndex = data.step; emitTrack(w, "form_step_viewed", { stepId: data.sectionId, step: data.step, total: data.total }); }
@@ -452,6 +565,8 @@
           case "answer": (o.onAnswer || noop)(data); if (w.onFilled) w.onFilled(); break;
           // every form event (view, start, field_view, field_answer, field_error, section_complete, complete, ...): ids and times, no values; also only for a parent on embedOrigins
           case "event": (o.onEvent || noop)(data); break;
+          // the Back/Next row: { visible, nextDisabled, busy, canBack, nextLabel }
+          case "nav": (o.onNav || noop)(data); break;
           // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
           case "request":
             // a file_upload with uploadTo "host" asks for a signed address: onUpload({ fieldId, name, size, mime }) returns { uploadUrl, method?, headers?, url, id? }
@@ -488,7 +603,7 @@
           case "step_enter":
             if (o.onStepEnter) {
               var sl = (w.slots = w.slots || {})[data.id] = { fns: [] };
-              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, focusNext: function () { if (w.iframe) w.iframe.focus(); w.send({ type: "stepFocusNext", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
               o.onStepEnter(data.id, sl.info);
             }
             break;
@@ -497,6 +612,9 @@
             var cur = w.slots && w.slots[data.id];
             if (cur) { cur.info.slot = data.slot; cur.fns.forEach(function (fn) { try { fn(data.slot); } catch (e) { /* the host's own error */ } }); }
             break;
+          // settings.aside content "host": draw your own panel over `slot` (frame coordinates); null = it is gone
+          case "aside_slot":
+            (o.onAsideSlot || noop)(data.slot); break;
           case "submit":
             w.tallest = 0; // the ending screen is not the tallest step to hold the frame at
             if (w.onMoved) w.onMoved();
@@ -510,7 +628,7 @@
             break;
           // a refused submit: { message, status, code, errors: [{ path, code, max }] }; a dropped attribute: { code: "attribute_invalid", path, issue, max }
           case "error":
-            if (data.code === "attribute_invalid") { if (global.console) console.warn("[FormFlow] " + data.message); }
+            if (data.code === "attribute_invalid" || data.code === "theme_invalid" || data.code === "settings_invalid") { if (global.console) console.warn("[FormFlow] " + data.message); }
             else { report(new Error(data.message || "form error"), { slug: slug, kind: "submit" }); emitTrack(w, "form_submit_failed", { status: data.status, code: data.code, errors: data.errors }); }
             (o.onError || noop)(data); if (w.onMoved) w.onMoved(); break;
           // the visitor skipped: onSkip, then returnUrl (?ff_skipped=1); with neither the embed closes
@@ -565,6 +683,21 @@
         });
       },
       setColorScheme: function (scheme) { o.colorScheme = scheme; w.send({ type: "colorScheme", scheme: scheme }); },
+      // live look changes: kept and replayed to every new frame (an overlay reopened, a retry)
+      look: function (cmd) { (w.looks = w.looks || []).push(cmd); if (w.ready) w.send(cmd); },
+      setTheme: function (partial) { w.look({ type: "setTheme", theme: partial }); },
+      setTokens: function (t) { t = t || {}; var out = {}; ["colors", "tokens", "parts", "dark"].forEach(function (k) { if (t[k] !== undefined) out[k] = t[k]; }); w.setTheme(out); },
+      setSettings: function (partial) { w.look({ type: "setSettings", settings: partial }); },
+      getResolvedTheme: function () {
+        return new Promise(function (resolve, reject) {
+          var id = Math.random().toString(36).slice(2), waits = (w.themeAsks = w.themeAsks || {});
+          var t = setTimeout(function () { delete waits[id]; reject(new Error("FormFlow: the form did not answer getResolvedTheme")); }, 10000);
+          waits[id] = function (theme) { clearTimeout(t); delete waits[id]; resolve(theme); };
+          w.send({ type: "getTheme", requestId: id });
+        });
+      },
+      // the createWidget options as resolved (defaults applied), without functions
+      options: function () { return JSON.parse(JSON.stringify(o, function (k, v) { return k === "_inherit" || k === "devCallbacks" ? undefined : v; })); },
       // automation: click options of a field by id/value (a dropdown gets its value); resolves once the form answers (or after 3s)
       select: function (fieldId, value) {
         var vals = (Array.isArray(value) ? value : [value]).map(String);
@@ -583,6 +716,14 @@
         });
       },
       submit: function () { return w.next(); },
+      // the form's Back button; resolves when the form moves (or after 3s)
+      back: function () {
+        return new Promise(function (resolve) {
+          var done = function () { clearTimeout(t); delete w.onMoved; resolve(); }, t = setTimeout(done, 3000);
+          w.onMoved = done;
+          w.send({ type: "back" });
+        });
+      },
       skip: function () { w.send({ type: "skip" }); },
       goTo: function (sectionId) { w.send({ type: "goTo", sectionId: sectionId }); },
       // the host finished its host_step `id`: data (an object) is stored as the answer and Next is released
@@ -616,7 +757,7 @@
   function makeFrame(w, close) {
     var f = h("iframe", {
       src: buildSrc(w.slug, w.opts, { close: close }), title: w.opts.title || "Form", loading: "lazy",
-      allow: "geolocation; camera; clipboard-write", referrerpolicy: "strict-origin-when-cross-origin",
+      allow: "geolocation; camera; clipboard-write" + extraAllow(w.opts), referrerpolicy: "strict-origin-when-cross-origin",
     }, { border: "0", width: "100%", display: "block", background: "transparent", colorScheme: "normal" });
     w.iframe = f; w.t0 = Date.now();
     // not ready within loadTimeoutMs (default 3000) of being on screen: onError once so the page can fall back
@@ -778,7 +919,7 @@
       f.style.height = css(s.height, "600px");
       if (!s.height && o.autoResize !== false) {
         f.setAttribute("scrolling", "no"); w.noScroll = true; // the page scrolls, never the frame (until content passes the 20000px clamp)
-        if (o.animateHeight !== false && !(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches)) f.style.transition = "height .2s ease";
+        heightMotion(w);
       }
       if (s.width) f.style.width = css(s.width);
       wrap.appendChild(f);
@@ -938,7 +1079,10 @@
     if (g("hide-header") === "true") o.hideHeader = true;
     if (g("hide-footer") === "true") o.hideFooter = true;
     if (g("transparent") === "true") o.transparent = true;
-    if (g("padding") !== null && g("padding") !== "") o.padding = Number(g("padding"));
+    if (g("padding") !== null && g("padding") !== "") {
+      var sides = g("padding").split(",").map(Number); // "24" or "top,right,bottom,left"
+      o.padding = sides.length === 4 ? { top: sides[0], right: sides[1], bottom: sides[2], left: sides[3] } : sides[0];
+    }
     if (g("max-width")) o.maxWidth = Number(g("max-width"));
     if (g("error-display") === "host") o.errorDisplay = "host";
     if (g("color-scheme")) o.colorScheme = g("color-scheme");
