@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.16 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.17 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.16";
+  var VERSION = "2.7.17";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -488,7 +488,7 @@
           case "step_enter":
             if (o.onStepEnter) {
               var sl = (w.slots = w.slots || {})[data.id] = { fns: [] };
-              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
               o.onStepEnter(data.id, sl.info);
             }
             break;
