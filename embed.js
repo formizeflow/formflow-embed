@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.18 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.19 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.18";
+  var VERSION = "2.7.19";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -457,6 +457,11 @@
     var pr = payReturn(slug); // back from the provider: the frame opens on the payment result with its state kept
     if (pr) { p.set("payment", pr.payment); p.set("submission", pr.submission); if (pr.pt) p.set("pt", pr.pt); }
     if (o.previewToken) p.set("preview", String(o.previewToken)); // from POST /api/v1/forms/{id}/preview-token: the form's draft, nothing stored
+    if (o.previewToken && o.preview) { // loading and error states, preview only
+      if (o.preview.slow) p.set("slow", [].concat(o.preview.slow).join(","));
+      if (o.preview.delayMs != null) p.set("previewDelayMs", String(o.preview.delayMs));
+      if (o.preview.state === "error") p.set("state", "error");
+    }
     if (o.editToken) p.set("edit", String(o.editToken)); // a signed edit token from your server (POST /api/v1/submissions/{id}/edit-link): the form opens with that response and a submit updates it
     if (o.keyHints === false) p.set("key_hints", "0"); // no A/B/C badges on choices; nothing else changes
     if (extra && extra.close) p.set("close", "1");
@@ -517,6 +522,84 @@
     if (typeof dc.finalize === "function" && !o.onBeforeSubmit) o.onBeforeSubmit = function (answers) { return dc.finalize({ answers: answers }); };
   }
 
+  // keyboard hand-off between the frame and the content a host draws over a host_step slot
+  function hostStepFocus(w, sl, id) {
+    var blurs = [], readys = [], shown = false, content = null;
+    var items = function () {
+      return content ? [].filter.call(content.querySelectorAll(FOCUSABLE), function (n) { return n.tabIndex >= 0 && n.getClientRects().length > 0; }) : [];
+    };
+    var run = function (fn, arg) { try { fn(arg); } catch (e) { hostThrew(w, e); } };
+    // dir: "next" (after the slot), "prev" (before it) or "first" (the form's first control)
+    var leave = function (dir) {
+      dir = dir === "prev" || dir === "first" ? dir : "next";
+      blurs.forEach(function (fn) { run(fn, dir); });
+      if (w.iframe) w.iframe.focus();
+      w.send({ type: "stepFocusNext", id: id, dir: dir });
+    };
+    var onKey = function (e) {
+      if (e.key !== "Tab" || e.defaultPrevented) return;
+      var l = items();
+      if (l.length && doc.activeElement !== l[e.shiftKey ? 0 : l.length - 1]) return;
+      e.preventDefault();
+      leave(e.shiftKey ? "prev" : "next");
+    };
+    sl.info.onReady = function (fn) { if (shown) run(fn); else readys.push(fn); };
+    sl.info.onBlur = function (fn) { blurs.push(fn); };
+    sl.info.focusFrame = leave;
+    sl.info.focusNext = function () { leave("next"); };
+    sl.info.setContent = function (el) {
+      if (!el || !el.addEventListener) return;
+      if (el.__ffKey) el.removeEventListener("keydown", el.__ffKey); // the same element reused for the next visit
+      content = el; el.__ffKey = onKey; el.addEventListener("keydown", onKey);
+      w.send({ type: "stepContent", id: id });
+    };
+    sl.shown = function () { if (shown) return; shown = true; readys.splice(0).forEach(function (fn) { run(fn); }); };
+    sl.enter = function (edge) {
+      var l = items(), target = l[edge === "last" ? l.length - 1 : 0];
+      if (!target) return leave(edge === "last" ? "prev" : "next"); // nothing to focus: pass through
+      global.focus();
+      target.focus();
+    };
+  }
+
+  /* ---------- sticky Next/Back row in an auto-height frame ---------- */
+  // stickyNav: true | { bottomOffset, breakpoint (640) }. The frame reports the row's place; the page says how far above it to draw it.
+  function stickyNav(w) {
+    var o = w.opts, cfg = typeof o.stickyNav === "object" ? o.stickyNav : {};
+    var bottom = num(cfg.bottomOffset, 0, 2000), bp = num(cfg.breakpoint, 640, 10000);
+    var probe = h("div", { "aria-hidden": "true" }, { position: "fixed", bottom: "0", width: "0", height: "0", visibility: "hidden", paddingBottom: "env(safe-area-inset-bottom)" });
+    doc.body.appendChild(probe);
+    var raf = 0, sent = 0, seen = "", frame = null;
+    var update = function () {
+      raf = 0;
+      var bar = w.navBar, f = w.iframe;
+      if (!f) return;
+      if (f !== frame) { frame = f; sent = 0; }
+      var offset = 0, visible = false;
+      if (bar && typeof bar.bottom === "number" && typeof bar.top === "number") {
+        var r = f.getBoundingClientRect(), vv = global.visualViewport;
+        var viewTop = vv ? vv.offsetTop : 0, viewBottom = vv ? vv.offsetTop + vv.height : global.innerHeight;
+        var limit = viewBottom - bottom - (parseFloat(global.getComputedStyle(probe).paddingBottom) || 0);
+        // never lifted above the frame's own top, and not at all once the frame has left the screen
+        if (global.innerWidth <= bp && r.top < limit && r.bottom > viewTop) offset = Math.round(Math.max(0, Math.min(r.top + bar.bottom - limit, bar.top)));
+        var at = r.top + bar.bottom - offset;
+        visible = at > viewTop && at <= viewBottom + 1;
+      }
+      if (offset !== sent) { sent = offset; w.send({ type: "stickyOffset", offset: offset }); }
+      if (offset + "," + visible !== seen) { seen = offset + "," + visible; try { (o.onStickyNav || noop)({ offset: offset, visible: visible }); } catch (e) { hostThrew(w, e); } }
+    };
+    var soon = function () { if (!raf) raf = global.requestAnimationFrame(update); };
+    var targets = [[global, "scroll"], [global, "resize"], [global.visualViewport, "scroll"], [global.visualViewport, "resize"]].filter(function (t) { return t[0]; });
+    targets.forEach(function (t) { t[0].addEventListener(t[1], soon, { capture: true, passive: true }); }); // capture: a scrolling container around the embed counts too
+    w.stick = soon;
+    w.look({ type: "stickyNav" });
+    return function () {
+      targets.forEach(function (t) { t[0].removeEventListener(t[1], soon, { capture: true }); });
+      if (raf) global.cancelAnimationFrame(raf);
+      w.stick = null; probe.remove();
+    };
+  }
+
   function makeWidget(slug, o) {
     devSetup(o);
     var w = {
@@ -525,6 +608,7 @@
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
+          case "look": w.live = data; break;
           case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.looks || []).forEach(w.send); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
             assigned(w, data);
             if (o.reviewRows) w.send({ type: "reviewRows", rows: o.reviewRows });
@@ -603,10 +687,21 @@
           case "step_enter":
             if (o.onStepEnter) {
               var sl = (w.slots = w.slots || {})[data.id] = { fns: [] };
-              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, focusNext: function () { if (w.iframe) w.iframe.focus(); w.send({ type: "stepFocusNext", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              hostStepFocus(w, sl, data.id);
               o.onStepEnter(data.id, sl.info);
             }
             break;
+          case "step_shown":
+            var shownSlot = w.slots && w.slots[data.id];
+            if (shownSlot) shownSlot.shown();
+            break;
+          // Tab reached the slot: focus the first or last control of the content the host registered
+          case "focus_host":
+            var into = w.slots && w.slots[data.id];
+            if (into) into.enter(data.edge === "last" ? "last" : "first");
+            break;
+          case "nav_bar": w.navBar = data; if (w.stick) w.stick(); break;
           // the host_step slot moved or resized (window resize, rotation, setHeight): info.slot is updated and info.onSlot listeners run
           case "step_slot":
             var cur = w.slots && w.slots[data.id];
@@ -696,8 +791,13 @@
           w.send({ type: "getTheme", requestId: id });
         });
       },
-      // the createWidget options as resolved (defaults applied), without functions
-      options: function () { return JSON.parse(JSON.stringify(o, function (k, v) { return k === "_inherit" || k === "devCallbacks" ? undefined : v; })); },
+      // the createWidget options as resolved (defaults applied), without functions; liveTheme / liveSettings are what the form accepted from setTheme / setSettings
+      options: function () {
+        var out = JSON.parse(JSON.stringify(o, function (k, v) { return k === "_inherit" || k === "devCallbacks" ? undefined : v; }));
+        if (w.live && w.live.theme) out.liveTheme = w.live.theme;
+        if (w.live && w.live.settings) out.liveSettings = w.live.settings;
+        return out;
+      },
       // automation: click options of a field by id/value (a dropdown gets its value); resolves once the form answers (or after 3s)
       select: function (fieldId, value) {
         var vals = (Array.isArray(value) ? value : [value]).map(String);
@@ -934,7 +1034,8 @@
         if (px >= (parseFloat(f.style.height) || 0)) f.style.height = px + "px";
         else shrinkT = global.setTimeout(function () { f.style.height = px + "px"; }, 180);
       };
-      w.destroy = function () { global.clearTimeout(shrinkT); wrap.remove(); drop(w); };
+      var unstick = o.stickyNav && w.noScroll ? stickyNav(w) : noop;
+      w.destroy = function () { unstick(); global.clearTimeout(shrinkT); wrap.remove(); drop(w); };
       return w;
     }
     var cleanups = [];

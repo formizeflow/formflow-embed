@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.18; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.19; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -40,6 +40,10 @@ export type EmbedValue = string | number | boolean | (string | number | boolean 
 /** The form's Back/Next row, reported on every change. */
 export type EmbedNavState = { visible: boolean; nextDisabled: boolean; busy: boolean; canBack: boolean; nextLabel: string };
 export type EmbedOptions = {
+  /** Inline auto-height embeds: keep the form's Next/Back row at the bottom of the screen while the frame's own bottom is below it. bottomOffset px above the viewport bottom (plus the safe-area inset); applies at window widths up to breakpoint (default 640). */
+  stickyNav?: boolean | { bottomOffset?: number; breakpoint?: number };
+  /** With stickyNav: offset = px the row is lifted (0 = in place), visible = whether it is on screen. */
+  onStickyNav?: (state: { offset: number; visible: boolean }) => void;
   /** Draw your own Back and Next (with settings.hideNav): call widget.next() and widget.back(). */
   onNav?: (state: EmbedNavState) => void;
   /** How the form is shown. Default "inline". */
@@ -151,6 +155,8 @@ export type EmbedOptions = {
   returnUrl?: string;
   /** From `POST /api/v1/forms/{id}/preview-token` (your server, with an API key): the frame opens the form's current draft instead of the published version. Nothing is stored or counted: a submit shows the ending and saves nothing. */
   previewToken?: string;
+  /** Only with previewToken: hold loading states and fail callbacks so they can be seen. `slow` delays those phases by `delayMs` (default 2000, at most 15000). `state: "error"` fails the slowed phases, or choices, validate and finalize when `slow` is empty. */
+  preview?: { slow?: ("choices" | "step" | "validate" | "finalize")[]; delayMs?: number; state?: "error" };
   /** A signed edit token from your server (POST /api/v1/submissions/{id}/edit-link, `token`; the form needs settings.respondentEdit). The form opens with that response's answers and a submit updates the same response (kept in its edit history, submission.edited fires). Needs the page in embedOrigins to be told the result. Hosted form: /f/<slug>?edit=<token>. */
   editToken?: string;
   /** Extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers. Same as widget.setReviewRows. Needs the page in embedOrigins. */
@@ -259,7 +265,7 @@ export type EmbedOptions = {
    */
   /** `settings.aside` with content "host": the empty panel's rectangle inside the frame (again when it moves or resizes; null when the panel is gone). Draw your own content over it. */
   onAsideSlot?: (slot: { x: number; y: number; width: number; height: number } | null) => void;
-  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** move keyboard focus to what follows the slot (the Next button when nothing else does) */ focusNext(): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
+  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** move keyboard focus to what follows the slot (the Next button when nothing else does) */ focusNext(): void; /** called once the step is on screen (after ready() on waitForReady fields); at once if it already is */ onReady(cb: () => void): void; /** called when focus leaves your content for the frame, with where it is going */ onBlur(cb: (dir: "next" | "prev" | "first") => void): void; /** move focus into the frame: after the slot, before it, or to the form's first control */ focusFrame(dir: "next" | "prev" | "first"): void; /** the element holding your content over the slot: Tab and Shift+Tab then go field before, your content, next field or Next, and back */ setContent(el: HTMLElement): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
   /**
    * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
    * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
@@ -300,6 +306,20 @@ export type EmbedThemePatch = {
   dark?: { colors?: Record<string, string>; tokens?: Record<string, unknown>; parts?: Record<string, unknown>; [key: string]: unknown };
   [key: string]: unknown;
 };
+/** Presentational settings that can change live; values are validated as in the form definition. Objects merge with earlier calls. */
+export type EmbedSettingsPatch = {
+  showProgress?: boolean; showStepLabel?: boolean; showOkIcon?: boolean; hotkeys?: boolean; nextLabel?: string; submitLabel?: string;
+  pending?: { label?: string; spinner?: boolean };
+  enterKey?: "next" | "submit" | "newline" | "none";
+  focusOnStepEnter?: "title" | "first-field" | "none" | "host";
+  liveRegion?: "polite" | "assertive" | "off";
+  dir?: "auto" | "ltr" | "rtl";
+  hideNav?: boolean;
+  /** null removes the panel. */
+  aside?: { position?: "right" | "bottom"; sticky?: boolean; content?: "summary" | "host" } | null;
+  /** By section id. */
+  sections?: Record<string, { nextLabel?: string; backLabel?: string; skipLabel?: string; nextBusyLabel?: string }>;
+};
 export type EmbedWidget = {
   iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void;
   /** Change the look without a reload: a partial theme, deep-merged over the form's own and earlier calls (`dark` merges into theme.dark). An invalid patch is dropped whole and reported to onError ({ code: "theme_invalid" }). Needs the page in embedOrigins. */
@@ -307,11 +327,11 @@ export type EmbedWidget = {
   /** setTheme limited to colors, tokens, parts and dark. */
   setTokens(tokens: Pick<EmbedThemePatch, "colors" | "tokens" | "parts" | "dark">): void;
   /** Change presentational settings without a reload (onError { code: "settings_invalid" } otherwise). Needs the page in embedOrigins. */
-  setSettings(settings: { showProgress?: boolean; showStepLabel?: boolean; showOkIcon?: boolean; hotkeys?: boolean; nextLabel?: string; submitLabel?: string }): void;
+  setSettings(settings: EmbedSettingsPatch): void;
   /** The theme the form draws right now (form theme, theme rules, then your setTheme). Rejects after 10 s without an answer. */
   getResolvedTheme(): Promise<Record<string, unknown> | null>;
-  /** The createWidget options as resolved (defaults applied), without functions. */
-  options(): EmbedOptions;
+  /** The createWidget options as resolved (defaults applied), without functions, plus liveTheme / liveSettings: what the form accepted from setTheme / setSettings (updated when the form answers). */
+  options(): EmbedOptions & { liveTheme?: EmbedThemePatch; liveSettings?: EmbedSettingsPatch };
   /** Live host state: every condition, visibleWhen and statusKey re-evaluates; null removes an attribute. A section the visitor is on that turns hidden advances at once. */
   setAttributes(attrs: Record<string, string | number | boolean | null>): void;
   /** Switch the colour scheme at run time: "light" and "dark" pin the form (its document gets color-scheme: light or dark whatever the visitor's OS says); "auto" follows the visitor's OS. */
@@ -345,7 +365,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.18";
+  version: "2.7.19";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
