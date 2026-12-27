@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.19; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.20; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -7,7 +7,17 @@ export type HostEnding = { id?: string; title?: string; text?: string; link?: { 
 export type StepCompleteVerdict = { ok: true; hidden?: Record<string, string>; values?: Record<string, unknown> } | { errors?: Record<string, string>; message?: string; action?: { label: string; href: string } };
 export type EmbedMode = "inline" | "popup" | "modal" | "drawer" | "slider" | "fullscreen" | "floating" | "popover" | "sidetab";
 /** One block of `loader.shape`. `width` and `height` are px numbers or "%"/"px" strings; `count` repeats the bar (cards default 3); `columns` lays the repeats in a grid. */
-export type LoaderBlock = { type: "title" | "text" | "field" | "cards" | "button" | "host"; width?: number | string; height?: number | string; count?: number; columns?: number };
+export type LoaderBlock = {
+  type: "title" | "text" | "field" | "cards" | "button" | "host"; width?: number | string;
+  /** px or "%"/"px" string. "auto" (host blocks): the step's last real height on this device, else the form's host_step.height. */
+  height?: number | string; count?: number; columns?: number;
+  /** cards: outlined cards with inner lines instead of plain bars; one column on frames up to 640px. Height: `height`, else the last real card height. */
+  outline?: boolean;
+  /** cards: the lines of one card (implies outline); same entries as choicesSource.skeleton.shape. Default: the form's own skeleton shape, else title, price, two text lines, three features. */
+  lines?: { type: "title" | "price" | "text" | "feature"; width?: number | string; height?: number; count?: number }[];
+  /** host with height "auto": which host_step, by field id or section id. Default the first. */
+  field?: string; section?: string;
+};
 export type EmbedStyles = {
   width?: string | number; height?: string | number; buttonColor?: string;
   position?: "bottom-right" | "bottom-left";
@@ -39,6 +49,27 @@ export type EmbedTrigger = {
 export type EmbedValue = string | number | boolean | (string | number | boolean | null | { [key: string]: unknown })[] | { [key: string]: unknown };
 /** The form's Back/Next row, reported on every change. */
 export type EmbedNavState = { visible: boolean; nextDisabled: boolean; busy: boolean; canBack: boolean; nextLabel: string };
+/** t: ms since createWidget; at: epoch ms. */
+export type EmbedTiming = { t: number; at: number };
+export type EmbedRect = { x: number; y: number; width: number; height: number };
+export type EmbedAsideInfo = { slot: EmbedRect; setContent(el: HTMLElement): void; ready(): void; setHeight(px: number): void; onSlot(fn: (slot: EmbedRect) => void): void; onReady(cb: () => void): void; onBlur(cb: (dir: "next" | "prev" | "first") => void): void; focusNext(): void; focusFrame(dir: "next" | "prev" | "first"): void };
+export type EmbedTimings = { loaderShown?: EmbedTiming; frameReady?: EmbedTiming; firstPaint?: EmbedTiming; choicesLoaded?: EmbedTiming & { fieldId: string; count: number }; hostReady?: EmbedTiming; interactive?: EmbedTiming };
+export type EmbedDiagnostics = {
+  version: string;
+  /** createWidget options as resolved; functions appear as "[function name]", signatures and tokens as "[redacted]". */
+  options: Record<string, unknown>;
+  /** The resolved theme, from the frame; null when it did not answer. */
+  theme: Record<string, unknown> | null;
+  /** The settings in force (only for a page in embedOrigins; otherwise what setSettings changed). */
+  settings: Record<string, unknown> | null;
+  frame: { width: number; height: number; expectedHeight: unknown };
+  colorScheme: { element: string | null; document: string | null };
+  loader: { state: "none" | "pending" | "shown" | "hidden" | "error"; shownAt?: number; hiddenAt?: number };
+  timings: EmbedTimings;
+  /** Open host slots: host_step fields and "__aside". */
+  slots: { id: string; stepId?: string; slot?: EmbedRect }[];
+  frameAnswered: boolean;
+};
 export type EmbedOptions = {
   /** Inline auto-height embeds: keep the form's Next/Back row at the bottom of the screen while the frame's own bottom is below it. bottomOffset px above the viewport bottom (plus the safe-area inset); applies at window widths up to breakpoint (default 640). */
   stickyNav?: boolean | { bottomOffset?: number; breakpoint?: number };
@@ -94,8 +125,13 @@ export type EmbedOptions = {
    * and wins over theme.motionElements.height. Off under prefers-reduced-motion unless the form sets theme.respectReducedMotion: false.
    */
   animateHeight?: boolean | { duration?: number; easing?: "ease" | "linear" | "ease-in" | "ease-out" | "ease-in-out" };
-  /** Reserved height in px you already know (skips the request). */
-  expectedHeight?: number;
+  /**
+   * Reserved height in px you already know (skips the request). One number, `{ base, mobile }` (mobile: frame 640px wide or less) or a map of
+   * minimum frame width to px, such as `{ "0": 1170, "641": 574 }`.
+   */
+  expectedHeight?: number | { base?: number; mobile?: number } | { [minWidth: number]: number };
+  /** Store the settled height of the first screen per form and breakpoint in this page's localStorage and reserve it on the next visit (it wins over expectedHeight). Default false. */
+  rememberHeight?: boolean;
   /** Set false to skip the theme-matched loading skeleton. */
   placeholder?: boolean;
   /** Hide the form header/hero band. */
@@ -104,6 +140,8 @@ export type EmbedOptions = {
   hideFooter?: boolean;
   /** Transparent page background so the form blends into the host page. */
   transparent?: boolean;
+  /** The frame document's root and body are transparent, so no box is painted behind the form (the same as theme.transparentBackdrop). Script attribute: data-transparent-backdrop="true". */
+  transparentBackdrop?: boolean;
   /** Outer padding of the form in px (0 = flush with your own box), one number or per side (a side you leave out is 0). Each value is a whole number 0-200. */
   padding?: number | { top?: number; right?: number; bottom?: number; left?: number };
   /** Widest the form grows, in px (for example 1024). */
@@ -121,11 +159,21 @@ export type EmbedOptions = {
     animation?: "pulse" | "shimmer" | "none";
     /** One animation cycle in ms (default 1400). */
     duration?: number;
-    /** Bar corner radius in px (default 8). */
-    radius?: number;
+    /** Corner radius in px (default 8): one number, or per block type ({ cards: 16, button: 999, default: 8 }); "sections" styles the step pills. */
+    radius?: number | Partial<Record<LoaderBlock["type"] | "sections" | "default", number>>;
+    /** Colour of the bars, lines and card outlines (any CSS colour). Wins over loaderColor. */
+    barColor?: string;
+    /** Space between blocks and cards in px; "scale" derives it from the form's theme.scale.space. Default 16 between blocks, 12 between cards. */
+    gap?: number | "scale";
+    /** How the loader gives way to the form. "instant" (default): removed once the form's first section has painted. "crossfade": the form fades in under the loader over fadeMs, then the loader is removed (a see-through loader is removed first). "fade-out": the loader fades out over the visible form (the behaviour up to 2.7.19). */
+    handoff?: "instant" | "crossfade" | "fade-out";
+    /** Loader options used on frames up to 640px wide, laid over these. */
+    mobile?: Record<string, unknown>;
+    /** Loader options by frame width in px; every matching entry applies in order, after `mobile`. Read once, when the loader is created. */
+    at?: { min?: number; max?: number; style: Record<string, unknown> }[];
     /** Keep the loader at least this long once shown. It then appears after 100ms, so a frame that is ready sooner shows no loader. */
     minVisibleMs?: number;
-    /** Fade-out time in ms (default 250). */
+    /** Fade time in ms of handoff "crossfade" or "fade-out" (default 250). Ignored by "instant". */
     fadeMs?: number;
     /** Setting any of these three shows a message and a Retry button (reloads the frame) when the form is not ready in time. timeoutMs defaults to 10000. */
     timeoutMs?: number;
@@ -155,8 +203,8 @@ export type EmbedOptions = {
   returnUrl?: string;
   /** From `POST /api/v1/forms/{id}/preview-token` (your server, with an API key): the frame opens the form's current draft instead of the published version. Nothing is stored or counted: a submit shows the ending and saves nothing. */
   previewToken?: string;
-  /** Only with previewToken: hold loading states and fail callbacks so they can be seen. `slow` delays those phases by `delayMs` (default 2000, at most 15000). `state: "error"` fails the slowed phases, or choices, validate and finalize when `slow` is empty. */
-  preview?: { slow?: ("choices" | "step" | "validate" | "finalize")[]; delayMs?: number; state?: "error" };
+  /** Only with previewToken: hold loading states and fail callbacks so they can be seen. `slow` delays those phases by `delayMs` (default 2000, at most 15000). `state: "error"` fails the slowed phases, or choices, validate and finalize when `slow` is empty. `state: "error:<stage>"` fails one stage and shows its error on load; "error:load" leaves the frame unanswered. */
+  preview?: { slow?: ("choices" | "step" | "validate" | "finalize")[]; delayMs?: number; state?: "error" | "error:load" | "error:choices" | "error:step" | "error:validate" | "error:finalize" };
   /** A signed edit token from your server (POST /api/v1/submissions/{id}/edit-link, `token`; the form needs settings.respondentEdit). The form opens with that response's answers and a submit updates the same response (kept in its edit history, submission.edited fires). Needs the page in embedOrigins to be told the result. Hosted form: /f/<slug>?edit=<token>. */
   editToken?: string;
   /** Extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers. Same as widget.setReviewRows. Needs the page in embedOrigins. */
@@ -178,8 +226,8 @@ export type EmbedOptions = {
   hostContext?: { replayUrl?: string; sessionId?: string };
   /** false = the frame keeps its height; the form fills it and scrolls inside. Default true. Script attribute: data-auto-height="false". */
   autoResize?: boolean;
-  /** How the frame height follows the content: "grow" (default) never shrinks below the tallest step seen in the session, so steps cause no layout shift; "fit" follows every step. Inline frames have no inner scrollbar; height changes animate. */
-  heightMode?: "grow" | "fit";
+  /** How the frame height follows the content: "grow" (default) never shrinks below the tallest step seen in the session, so steps cause no layout shift; "fit" follows every step. Inline frames have no inner scrollbar; height changes animate. "grow-until-ready" never shrinks during load (the reserved height included) until the first screen has its final layout, then follows every step like "fit". */
+  heightMode?: "grow" | "fit" | "grow-until-ready";
   /** Label of the button that opens a non-inline form. */
   buttonText?: string;
   /** Accessible name of the frame and dialog. Default "Form". */
@@ -255,8 +303,10 @@ export type EmbedOptions = {
   colorScheme?: "light" | "dark" | "auto";
   /** Open on this section id when its conditions pass (`section=`); otherwise the normal start. Script attribute: data-start-at. */
   startAt?: string;
-  /** Milliseconds the frame may take to post `ready` once on screen before onError({ code: "load_timeout" }). Default 3000. */
+  /** Milliseconds the frame may take to post `ready` once on screen before onError({ code: "load_timeout" }). Default 3000. See loadErrorUi. */
   loadTimeoutMs?: number;
+  /** true: after loadTimeoutMs (default 3000) the loading placeholder shows an error with a Retry button (copy: settings.translations "ui.loadFailed" and "ui.loadRetry"; loader.timeoutMs, timeoutText and retryLabel win). Default false: only onError fires. */
+  loadErrorUi?: boolean;
   /** An app_action was clicked. Return the result (or a promise of it): it is sent back and stored as the field's answer. `{ pending: true }` waits for a statusKey attribute; throw to report an error. Needs this page's origin in the form's embedOrigins. `params`: strings after piping; numbers, booleans, lists and objects (an experiment arm's params) arrive as they are. */
   onRequest?: (req: { requestId: string; action: string; params: Record<string, unknown>; fieldId?: string }) => unknown | Promise<unknown>;
   /**
@@ -265,7 +315,7 @@ export type EmbedOptions = {
    */
   /** `settings.aside` with content "host": the empty panel's rectangle inside the frame (again when it moves or resizes; null when the panel is gone). Draw your own content over it. */
   onAsideSlot?: (slot: { x: number; y: number; width: number; height: number } | null) => void;
-  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** move keyboard focus to what follows the slot (the Next button when nothing else does) */ focusNext(): void; /** called once the step is on screen (after ready() on waitForReady fields); at once if it already is */ onReady(cb: () => void): void; /** called when focus leaves your content for the frame, with where it is going */ onBlur(cb: (dir: "next" | "prev" | "first") => void): void; /** move focus into the frame: after the slot, before it, or to the form's first control */ focusFrame(dir: "next" | "prev" | "first"): void; /** the element holding your content over the slot: Tab and Shift+Tab then go field before, your content, next field or Next, and back */ setContent(el: HTMLElement): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
+  onStepEnter?: (id: string, info: { stepId?: string; /** the answers visible right now (hidden fields and sections excluded) */ answers: Record<string, unknown>; slot?: { x: number; y: number; width: number; height: number }; complete: (data?: unknown) => void; /** resize the slot to your content (40-6000 px); call again whenever it changes, e.g. from a ResizeObserver. The frame follows. */ setHeight: (px: number) => void; /** waitForReady fields: show the held section now */ ready(): void; /** move keyboard focus to what follows the slot (the Next button when nothing else does) */ focusNext(): void; /** called once the step is on screen (after ready() on waitForReady fields); at once if it already is */ onReady(cb: () => void): void; /** called when focus leaves your content for the frame, with where it is going */ onBlur(cb: (dir: "next" | "prev" | "first") => void): void; /** move focus into the frame: after the slot, before it, or to the form's first control */ focusFrame(dir: "next" | "prev" | "first"): void; /** the element holding your content over the slot: Tab and Shift+Tab then go field before, your content, next field or Next, and back. On a host_step with reserve: "content" the slot also follows this element's height (a block element; no setHeight needed) */ setContent(el: HTMLElement): void; /** complete(data) then widget.next() */ completeAndNext(data?: unknown): void; /** called with the new rectangle whenever the slot moves or resizes after it opened (window resize, rotation, your own setHeight); info.slot is updated too */ onSlot: (fn: (slot: { x: number; y: number; width: number; height: number }) => void) => void }) => void;
   /**
    * A file_upload with `uploadTo: "host"`: return where the file goes, { uploadUrl, method?: "PUT" | "POST", headers?, url, id? }. The browser sends the file to uploadUrl and the submission stores
    * `url` (https, public) and `id`. Needs this page's origin in the form's embedOrigins. Apps fall back to Formize storage.
@@ -283,11 +333,24 @@ export type EmbedOptions = {
   onRedirect?: (data: { url: string; route?: string; ctaIndex?: number; target: "top" | "blank" | "self" }) => void;
   onClose?: () => void;
   /** The visitor entered or left a section (index among the visible sections; not the cover, review or ending). */
-  onSectionEnter?: (data: { sectionId: string; index: number }) => void;
+  /** A section's questions came on. `t` = ms since createWidget, `at` = epoch ms; `transition` / `transitionMs` are present when the section sets its own. */
+  onSectionEnter?: (data: { sectionId: string; index: number; total: number; direction: "forward" | "back"; fromSectionId?: string; transition?: "none" | "fade" | "slide" | "height"; transitionMs?: number } & EmbedTiming) => void;
+  /** Loading sequence (help page "Loading sequence"): the placeholder is on screen. */
+  onLoaderShown?: (e: EmbedTiming) => void;
+  /** The frame document is loaded and answered `ready`. */
+  onFrameReady?: (e: EmbedTiming) => void;
+  /** The first section has painted. */
+  onFirstPaint?: (e: EmbedTiming) => void;
+  /** No host_step on the first screen is still held (also fires when there is none). */
+  onHostReady?: (e: EmbedTiming) => void;
+  /** First paint, choice lists and host steps are all done. */
+  onInteractive?: (e: EmbedTiming) => void;
+  /** `settings.aside` with content "host": draw your panel over `info.slot` (frame coordinates). Once per appearance of the panel. ready() and setHeight() need your page in embedOrigins. */
+  onAsideEnter?: (info: EmbedAsideInfo) => void;
   onSectionLeave?: (data: { sectionId: string; index: number }) => void;
   /** A server- or url-sourced choice list is being fetched / has settled (`count` = options now shown; a failed fetch keeps the earlier ones). */
   onChoicesLoading?: (data: { fieldId: string }) => void;
-  onChoicesLoaded?: (data: { fieldId: string; count: number }) => void;
+  onChoicesLoaded?: (data: { fieldId: string; count: number } & EmbedTiming) => void;
   /** A validateUrl field check started / finished. */
   onValidateStart?: (data: { fieldId: string }) => void;
   onValidateEnd?: (data: { fieldId: string; ok: boolean }) => void;
@@ -319,6 +382,12 @@ export type EmbedSettingsPatch = {
   aside?: { position?: "right" | "bottom"; sticky?: boolean; content?: "summary" | "host" } | null;
   /** By section id. */
   sections?: Record<string, { nextLabel?: string; backLabel?: string; skipLabel?: string; nextBusyLabel?: string }>;
+  /** choicesSource.skeleton overrides by field id (the field needs a `server` choicesSource). */
+  skeletons?: Record<string, {
+    count?: number; height?: number | { base?: number; mobile?: number }; gap?: number | "scale"; columns?: number; animation?: "pulse" | "shimmer" | "none";
+    shape?: { type: "title" | "price" | "text" | "feature"; width?: number | string; height?: number; count?: number }[];
+    minVisibleMs?: number; transition?: "crossfade" | "none"; transitionMs?: number; holdHeight?: boolean;
+  }>;
 };
 export type EmbedWidget = {
   iframe: HTMLIFrameElement | null; open(): void; close(): void; destroy(): void;
@@ -330,6 +399,10 @@ export type EmbedWidget = {
   setSettings(settings: EmbedSettingsPatch): void;
   /** The theme the form draws right now (form theme, theme rules, then your setTheme). Rejects after 10 s without an answer. */
   getResolvedTheme(): Promise<Record<string, unknown> | null>;
+  /** When each stage of the latest load happened. */
+  timings(): EmbedTimings;
+  /** Everything needed to debug a load. Answers without the frame after 3 s (at once before `ready`). */
+  diagnostics(): Promise<EmbedDiagnostics>;
   /** The createWidget options as resolved (defaults applied), without functions, plus liveTheme / liveSettings: what the form accepted from setTheme / setSettings (updated when the form answers). */
   options(): EmbedOptions & { liveTheme?: EmbedThemePatch; liveSettings?: EmbedSettingsPatch };
   /** Live host state: every condition, visibleWhen and statusKey re-evaluates; null removes an attribute. A section the visitor is on that turns hidden advances at once. */
@@ -365,7 +438,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.19";
+  version: "2.7.20";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
