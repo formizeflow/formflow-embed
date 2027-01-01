@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.20 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.21 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.20";
+  var VERSION = "2.7.21";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -13,6 +13,9 @@
   if (currentScript) {
     if (currentScript.getAttribute("data-base-url")) defaults.baseUrl = currentScript.getAttribute("data-base-url");
     if (currentScript.getAttribute("data-workspace")) defaults.workspace = currentScript.getAttribute("data-workspace");
+    // CSP nonce for the one <style> element this script injects; browsers hide the attribute, so read the property first
+    var nonce = currentScript.nonce || currentScript.getAttribute("data-nonce");
+    if (nonce) defaults.nonce = nonce;
   }
 
   var MODES = ["inline", "popup", "modal", "drawer", "fullscreen", "floating", "popover", "slider", "sidetab"];
@@ -160,11 +163,19 @@
     var plain = t.duration === undefined && t.easing === undefined && t.delay === undefined;
     w.iframe.style.transition = !on ? "none" : plain ? "height .2s ease" : "height " + num(t.duration, 200, 2000) + "ms " + easing(t.easing, "ease") + " " + num(t.delay, 0, 2000) + "ms";
   }
+  // loader.waitForFonts: loader text takes the container's font, at once or when the page's fonts finish (300ms at most); bars never wait
+  function hostFont(w, ph) {
+    var family = global.getComputedStyle(w.host || doc.body).fontFamily;
+    var apply = function () { if (family) ph.style.fontFamily = family; };
+    if (!doc.fonts || doc.fonts.status !== "loading") return apply();
+    Promise.race([doc.fonts.ready, new Promise(function (done) { global.setTimeout(done, 300); })]).then(apply);
+  }
   function addPlaceholder(w, parent, width) {
     if (w.opts.placeholder === false) return;
     if (!styled) {
       styled = true;
       var st = h("style");
+      if (w.opts.nonce) st.setAttribute("nonce", w.opts.nonce);
       st.textContent = "@keyframes ffpulse{0%,100%{opacity:.35}50%{opacity:.85}}@keyframes ffshimmer{from{background-position:200% 0}to{background-position:-200% 0}}@media (prefers-reduced-motion:reduce){[data-formflow-placeholder] i{animation:none!important;background-image:none!important}}";
       doc.head.appendChild(st);
     }
@@ -201,6 +212,7 @@
         b.style.backgroundSize = "200% 100%";
         b.style.animation = "ffshimmer " + dur + "ms linear infinite";
       }
+      if (lo.barStyle) Object.assign(b.style, lo.barStyle); // your own CSS for every loader bar
       return b;
     };
     // loader.sections: a row of that many step pills above the bars
@@ -257,6 +269,7 @@
       for (var i = 0; i < n; i++) {
         if (!outline) { grid.appendChild(bar({ height: height, borderRadius: radiusOf(s.type) })); continue; }
         var card = h("div", null, { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: ".7em", padding: "1.25em", border: "1px solid " + (barColor || "#cbd5e1"), borderRadius: radiusOf("cards"), fontSize: "16px", overflow: "hidden", boxSizing: "border-box", minHeight: "7.5rem" });
+        if (lo.cardStyle) Object.assign(card.style, lo.cardStyle);
         var tall = s.height !== undefined ? height : seen.c ? seen.c + "px" : "";
         if (tall) card.style.height = tall;
         cards.push({ el: card, block: s });
@@ -265,7 +278,9 @@
       }
       ph.appendChild(grid);
     });
+    // appended in the same task as the iframe element, so no paint can fall between the two
     parent.appendChild(ph);
+    if (lo.waitForFonts === true) hostFont(w, ph);
     var gone = false, shownAt = 0, showT, msg = null, colors = null;
     var onShown = function () { w.loader = { state: "shown", shownAt: Date.now() }; mark(w, "loaderShown"); };
     w.loader = { state: "pending" };
@@ -362,8 +377,8 @@
       // outlined cards take the form's own wash and line tints (--ff-wash-2, --ff-line)
       var ink = t.answerColor || c.primary;
       var mix = function (p) { return "color-mix(in srgb," + ink + " " + p + "%,transparent)"; };
-      cards.forEach(function (x) { x.el.style.borderColor = barColor || mix(52); });
-      lines.forEach(function (b) { b.style.opacity = "1"; b.style.backgroundColor = barColor || w.opts.loaderColor || mix(17); });
+      cards.forEach(function (x) { x.el.style.borderColor = barColor || mix(52); if (lo.cardStyle) Object.assign(x.el.style, lo.cardStyle); });
+      lines.forEach(function (b) { b.style.opacity = "1"; b.style.backgroundColor = barColor || w.opts.loaderColor || mix(17); if (lo.barStyle) Object.assign(b.style, lo.barStyle); });
       if (w.opts.transparent) ph.style.background = "transparent";
       if (t.motion === "none") [].forEach.call(bars, function (b) { b.style.animation = "none"; b.style.backgroundImage = "none"; }); // theme.motion "none": no pulse or shimmer
       var lm = (t.motionElements && t.motionElements.loader) || {};
@@ -574,6 +589,7 @@
     put("prefill.", flat);
     if (hasLists) { p.set("prefill_hash", "1"); u.hash = "ff_prefill=" + encodeURIComponent(JSON.stringify(lists)); }
     put("hidden.", o.hidden);
+    if (o.state) p.set("state", String(o.state).slice(0, 500)); // echoed back by an ending with redirectState
     // hiddenSignature = HMAC of the hidden values from YOUR server (signHiddenValues); hidden_keys names what it covers so the server can check exactly those
     if (o.hiddenSignature && o.hidden) { p.set("hidden_sig", String(o.hiddenSignature)); p.set("hidden_keys", Object.keys(o.hidden).filter(function (k) { return o.hidden[k] !== undefined && o.hidden[k] !== null; }).join(",")); }
     put("respondent.", o.respondent);
@@ -622,11 +638,18 @@
     }
     var pr = payReturn(slug); // back from the provider: the frame opens on the payment result with its state kept
     if (pr) { p.set("payment", pr.payment); p.set("submission", pr.submission); if (pr.pt) p.set("pt", pr.pt); }
+    if (o.channel === "staging") p.set("channel", "staging"); // the staged copy: needs previewToken or a page in settings.stagingOrigins, else the live form
     if (o.previewToken) p.set("preview", String(o.previewToken)); // from POST /api/v1/forms/{id}/preview-token: the form's draft, nothing stored
     if (o.previewToken && o.preview) { // loading and error states, preview only
       if (o.preview.slow) p.set("slow", [].concat(o.preview.slow).join(","));
       if (o.preview.delayMs != null) p.set("previewDelayMs", String(o.preview.delayMs));
       if (/^error(:\w+)?$/.test(o.preview.state)) p.set("state", o.preview.state);
+      if (o.preview.step) p.set("step", String(o.preview.step)); // open on this section id, or "review", conditions ignored
+      // fixture replies and host_step stand-ins travel in the fragment: no URL length cap, never sent to a server
+      if (o.preview.fixtures || o.preview.hostHtml) {
+        p.set("fx", "1");
+        u.hash = (u.hash ? u.hash.slice(1) + "&" : "") + "ff_fix=" + encodeURIComponent(JSON.stringify({ fixtures: o.preview.fixtures, hostHtml: o.preview.hostHtml }));
+      }
     }
     if (o.editToken) p.set("edit", String(o.editToken)); // a signed edit token from your server (POST /api/v1/submissions/{id}/edit-link): the form opens with that response and a submit updates it
     if (o.keyHints === false) p.set("key_hints", "0"); // no A/B/C badges on choices; nothing else changes
@@ -644,6 +667,31 @@
     w.tallestAt = cw;
     w.tallest = Math.max(w.tallest || 0, px);
     return w.tallest;
+  }
+
+  // a host slot's height: what was asked, inside the protocol's 40-6000px (`send`) and then the field's own minHeight / maxHeight (`applied`)
+  function clampSlot(asked, b) {
+    var px = Math.min(6000, Math.max(40, Math.round(asked)));
+    return { send: px, applied: Math.min(Math.max(px, b.minHeight || 0), b.maxHeight || 6000) };
+  }
+  function slotHeight(w, id, sl, asked) {
+    if (typeof asked !== "number" || !(asked >= 0)) return;
+    var c = clampSlot(asked, sl);
+    w.send({ type: "stepHeight", id: id, height: c.send });
+    var repeat = sl.asked === asked;
+    sl.asked = asked;
+    if (repeat || c.applied === Math.round(asked)) return;
+    try { (w.opts.onHostHeightClamped || noop)({ id: id, stepId: (sl.info && sl.info.stepId) || id, asked: asked, applied: c.applied }); } catch (e) { hostThrew(w, e); }
+  }
+  // heightSettleMs / heightSettleEasing: the first shrink away from the reserved height gets its own timing; then the usual one comes back
+  function settleShrink(w) {
+    var o = w.opts, f = w.iframe;
+    if (o.heightSettleMs === undefined && o.heightSettleEasing === undefined) return;
+    if (w.motionNone || motionOff(merge(themeCache[w.origin + "/" + w.slug], w.live && w.live.theme))) return;
+    var before = f.style.transition, ms = num(o.heightSettleMs, 300, 2000);
+    f.style.transition = "height " + ms + "ms " + easing(o.heightSettleEasing, "ease");
+    void f.offsetHeight; // the new timing applies to the change that follows
+    global.setTimeout(function () { f.style.transition = before; }, ms + 50);
   }
 
   /* ---------- messaging ---------- */
@@ -673,6 +721,52 @@
 
   /* ---------- loading sequence (widget.timings()) ---------- */
   var TIMING_CALLBACKS = { loaderShown: "onLoaderShown", frameReady: "onFrameReady", firstPaint: "onFirstPaint", choicesLoaded: "onChoicesLoaded", hostReady: "onHostReady", interactive: "onInteractive" };
+  // eventStream: onEvent becomes one list of { name, type, at, t, stepId, fieldId?, value? }. Field events and values only reach a page on the
+  // form's embedOrigins (the frame sends them to nobody else). redact: "value" drops values, "url" replaces values holding a web address.
+  function streamEvent(w, name, extra) {
+    var o = w.opts;
+    if (!o.eventStream || typeof o.onEvent !== "function") return;
+    var redact = (o.eventStream && o.eventStream.redact) || [];
+    var e = merge({ name: name, type: name }, stamp(w), { stepId: w.streamStep || null }, extra || {});
+    if (e.value !== undefined && name !== "scroll_depth") {
+      if (redact.indexOf("value") >= 0) delete e.value;
+      else if (redact.indexOf("url") >= 0 && /https?:\/\/|www\./i.test(JSON.stringify(e.value))) e.value = "[url]";
+    }
+    try { o.onEvent(e); } catch (err) { hostThrew(w, err); }
+  }
+  function streamFrom(w, type, d) {
+    if (type === "section_enter") { w.streamStep = d.sectionId; w.depth = 0; streamEvent(w, "step_enter", { index: d.index, direction: d.direction }); if (w.onDepth) w.onDepth(); }
+    else if (type === "section_leave") streamEvent(w, "step_leave", { stepId: d.sectionId, index: d.index });
+    else if (type === "focus") streamEvent(w, d.on ? "field_focus" : "field_blur", { fieldId: d.fieldId });
+    else if (type === "answer") streamEvent(w, "field_change", { fieldId: d.fieldId, value: d.value });
+    else if (type === "submit") { w.submitted = true; streamEvent(w, "submit"); }
+    else if (type === "error") streamEvent(w, "error", { code: d.code });
+    else if (type === "event") {
+      // field_answer is covered by field_change (with the value), section_view by step_enter
+      if (d.type === "field_answer" || d.type === "section_view") return;
+      var extra = {};
+      if (d.fieldId) extra.fieldId = d.fieldId;
+      if (d.sectionId) extra.stepId = d.sectionId;
+      streamEvent(w, d.type === "field_error" ? "validation_error" : d.type === "section_complete" ? "step_complete" : d.type, extra);
+    }
+  }
+  // abandon (the page goes away unsubmitted) and scroll_depth (how far down the frame the visitor has seen, per step)
+  function streamWatch(w) {
+    if (w.streamOff) return;
+    var away = function () { if (!w.submitted) streamEvent(w, "abandon"); };
+    var check = function () {
+      if (!w.iframe) return;
+      var r = w.iframe.getBoundingClientRect();
+      if (!r.height) return;
+      var seen = Math.min(100, ((global.innerHeight - r.top) / r.height) * 100);
+      [25, 50, 75, 100].forEach(function (mark) { if (seen >= mark - 0.5 && mark > (w.depth || 0)) { w.depth = mark; streamEvent(w, "scroll_depth", { value: mark }); } });
+    };
+    global.addEventListener("pagehide", away);
+    global.addEventListener("scroll", check, { capture: true, passive: true });
+    global.addEventListener("resize", check, { passive: true });
+    w.onDepth = function () { global.setTimeout(check, 300); };
+    w.streamOff = function () { global.removeEventListener("pagehide", away); global.removeEventListener("scroll", check, { capture: true }); global.removeEventListener("resize", check); w.streamOff = w.onDepth = null; };
+  }
   // t: ms since createWidget; at: epoch ms
   function stamp(w) { var now = Date.now(); return { t: now - w.born, at: now }; }
   function mark(w, name, data) {
@@ -697,7 +791,7 @@
     if (sl) { sl.info.slot = slot; sl.fns.forEach(function (fn) { try { fn(slot); } catch (e) { hostThrew(w, e); } }); return; }
     if (!w.opts.onAsideEnter) return;
     sl = slots.__aside = { fns: [] };
-    sl.info = { slot: slot, setHeight: function (px) { w.send({ type: "stepHeight", id: "__aside", height: px }); }, ready: function () { w.send({ type: "stepReady", id: "__aside" }); sl.shown(); }, onSlot: function (fn) { sl.fns.push(fn); } };
+    sl.info = { slot: slot, setHeight: function (px) { slotHeight(w, "__aside", sl, px); }, ready: function () { w.send({ type: "stepReady", id: "__aside" }); sl.shown(); }, onSlot: function (fn) { sl.fns.push(fn); } };
     hostStepFocus(w, sl, "__aside"); // setContent, onReady, onBlur, focusNext, focusFrame
     try { w.opts.onAsideEnter(sl.info); } catch (e) { hostThrew(w, e); }
   }
@@ -785,9 +879,9 @@
       if (sl.stop) sl.stop();
       if (sl.reserve !== "content" || typeof global.ResizeObserver !== "function") return;
       var sent = 0, ro = new global.ResizeObserver(function () {
-        var tall = el.offsetHeight, px = Math.min(6000, Math.max(40, Math.ceil(tall)));
+        var tall = el.offsetHeight, px = Math.ceil(tall);
         if (!tall || px === sent || !w.iframe || w.destroyed) return; // hidden or gone: keep the last height
-        sent = px; w.send({ type: "stepHeight", id: id, height: px });
+        sent = px; slotHeight(w, id, sl, px);
       });
       ro.observe(el); sl.stop = function () { ro.disconnect(); };
     };
@@ -801,29 +895,37 @@
   }
 
   /* ---------- sticky Next/Back row in an auto-height frame ---------- */
-  // stickyNav: true | { bottomOffset, breakpoint (640) }. The frame reports the row's place; the page says how far above it to draw it.
+  // stickyNav: true | { bottomOffset, breakpoint (640), safeArea (true) }, or theme.nav.sticky (the frame asks). The page posts the visible part of the
+  // frame ("viewport"); the frame pins its Next/Back row to the bottom of it and reports the row back ("nav_bar").
   function stickyNav(w) {
-    var o = w.opts, cfg = typeof o.stickyNav === "object" ? o.stickyNav : {};
+    var o = w.opts, cfg = typeof o.stickyNav === "object" ? o.stickyNav : w.themeSticky || {};
     var bottom = num(cfg.bottomOffset, 0, 2000), bp = num(cfg.breakpoint, 640, 10000);
     var probe = h("div", { "aria-hidden": "true" }, { position: "fixed", bottom: "0", width: "0", height: "0", visibility: "hidden", paddingBottom: "env(safe-area-inset-bottom)" });
     doc.body.appendChild(probe);
-    var raf = 0, sent = 0, seen = "", frame = null;
+    var raf = 0, seen = "", sent = "", frame = null, ro = null;
     var update = function () {
       raf = 0;
       var bar = w.navBar, f = w.iframe;
       if (!f) return;
-      if (f !== frame) { frame = f; sent = 0; }
-      var offset = 0, visible = false;
-      if (bar && typeof bar.bottom === "number" && typeof bar.top === "number") {
-        var r = f.getBoundingClientRect(), vv = global.visualViewport;
-        var viewTop = vv ? vv.offsetTop : 0, viewBottom = vv ? vv.offsetTop + vv.height : global.innerHeight;
-        var limit = viewBottom - bottom - (parseFloat(global.getComputedStyle(probe).paddingBottom) || 0);
-        // never lifted above the frame's own top, and not at all once the frame has left the screen
-        if (global.innerWidth <= bp && r.top < limit && r.bottom > viewTop) offset = Math.round(Math.max(0, Math.min(r.top + bar.bottom - limit, bar.top)));
+      if (f !== frame) {
+        frame = f; sent = "";
+        // the frame grows or shrinks with the step: the visible part changes without any scroll
+        if (global.ResizeObserver) { if (ro) ro.disconnect(); ro = new global.ResizeObserver(soon); ro.observe(f); }
+      }
+      var r = f.getBoundingClientRect(), vv = global.visualViewport;
+      var viewTop = vv ? vv.offsetTop : 0, viewBottom = vv ? vv.offsetTop + vv.height : global.innerHeight;
+      var inset = cfg.safeArea === false ? 0 : parseFloat(global.getComputedStyle(probe).paddingBottom) || 0;
+      var top = Math.max(0, Math.round(viewTop - r.top)), end = Math.round(Math.min(r.height, viewBottom - r.top));
+      // height 0 = do not pin: wider than the breakpoint, or the frame is off screen
+      var on = global.innerWidth <= bp && end > top && r.top < viewBottom - bottom - inset;
+      var view = { top: top, bottom: on ? end : top, height: on ? end - top : 0, safeBottom: on ? Math.max(0, Math.round(end - (viewBottom - bottom - inset - r.top))) : 0 };
+      var key = view.top + "," + view.bottom + "," + view.safeBottom + "," + view.height;
+      if (w.ready && key !== sent) { sent = key; w.send(merge(view, { type: "viewport" })); }
+      var offset = (bar && bar.offset) || 0, visible = false;
+      if (bar && typeof bar.bottom === "number") {
         var at = r.top + bar.bottom - offset;
         visible = at > viewTop && at <= viewBottom + 1;
       }
-      if (offset !== sent) { sent = offset; w.send({ type: "stickyOffset", offset: offset }); }
       if (offset + "," + visible !== seen) { seen = offset + "," + visible; try { (o.onStickyNav || noop)({ offset: offset, visible: visible }); } catch (e) { hostThrew(w, e); } }
     };
     var soon = function () { if (!raf) raf = global.requestAnimationFrame(update); };
@@ -834,6 +936,7 @@
     return function () {
       targets.forEach(function (t) { t[0].removeEventListener(t[1], soon, { capture: true }); });
       if (raf) global.cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
       w.stick = null; probe.remove();
     };
   }
@@ -842,7 +945,7 @@
     devSetup(o);
     var w = {
       slug: slug, opts: o, origin: baseOrigin(o.baseUrl), iframe: null, overlay: null, destroyed: false, payRet: payReturn(slug), born: Date.now(), times: {}, loader: { state: "none" },
-      handle: function (d) { try { w.handleRaw(d); } catch (e) { hostThrew(w, e); } },
+      handle: function (d) { try { if (w.opts.eventStream) streamFrom(w, d.type, d.data || {}); w.handleRaw(d); } catch (e) { hostThrew(w, e); } },
       handleRaw: function (d) {
         var data = d.data || {};
         switch (d.type) {
@@ -857,9 +960,10 @@
           // the colour scheme the frame document actually uses; the element follows it
           case "scheme": w.frameScheme = data.scheme; if (w.iframe) w.iframe.style.colorScheme = schemeValue(data.scheme); break;
           case "metrics": saveMetrics(slug, data); break;
-          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; w.motionNone = data.motion === "none"; if (w.motionNone && w.noScroll && w.iframe) w.iframe.style.transition = "none"; mark(w, "frameReady"); if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.looks || []).forEach(w.send); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
+          case "ready": w.arm = { experimentId: data.experimentId, variantId: data.variantId }; w.ready = true; w.motionNone = data.motion === "none"; if (w.motionNone && w.noScroll && w.iframe) w.iframe.style.transition = "none"; mark(w, "frameReady"); if (w.fallback) { w.fallback.remove(); w.fallback = null; } if (w.hidePlaceholder) w.hidePlaceholder(); pushConsent(w); (w.looks || []).forEach(w.send); (w.queued || []).splice(0).forEach(w.send); pushHostContext(w); // the frame reports the arm it rendered
             assigned(w, data);
             if (o.reviewRows) w.send({ type: "reviewRows", rows: o.reviewRows });
+            if (o.eventStream) { w.submitted = false; streamWatch(w); w.onDepth(); w.send({ type: "eventStream" }); }
             if (w.payRet) { // returned from the provider: tell the page once, then take the params off the address
               var back = w.payRet; w.payRet = null; clearPayReturn(slug);
               (o.onPayment || noop)({ status: back.payment, submissionId: back.submission });
@@ -882,6 +986,8 @@
             w.settled = true;
             rememberHeight(w, data.height);
             if (o.heightMode === "grow-until-ready") w.handleRaw({ type: "resize", data: data });
+            var to = w.lastHeight || data.height;
+            (o.onHeightSettled || noop)({ from: w.expected || to, to: to });
             break;
           case "section_enter": sectionMotion(w, data); (o.onSectionEnter || noop)(merge(data, stamp(w))); break;
           case "section_leave": (o.onSectionLeave || noop)(data); break;
@@ -904,9 +1010,11 @@
           // only a parent listed in the form's embedOrigins receives answer values
           case "answer": (o.onAnswer || noop)(data); if (w.onFilled) w.onFilled(); break;
           // every form event (view, start, field_view, field_answer, field_error, section_complete, complete, ...): ids and times, no values; also only for a parent on embedOrigins
-          case "event": (o.onEvent || noop)(data); break;
+          case "event": if (!o.eventStream) (o.onEvent || noop)(data); break;
           // the Back/Next row: { visible, nextDisabled, busy, canBack, nextLabel }
           case "nav": (o.onNav || noop)(data); break;
+          // a date picker drew a month: one call per day
+          case "days_rendered": if (o.onDayRendered) (data.days || []).forEach(function (d) { o.onDayRendered(d, { fieldId: data.fieldId }); }); break;
           // an app_action was clicked: onRequest(req) returns the result (or a promise of it); it is sent back as the reply
           case "request":
             // a file_upload with uploadTo "host" asks for a signed address: onUpload({ fieldId, name, size, mime }) returns { uploadUrl, method?, headers?, url, id? }
@@ -944,8 +1052,8 @@
             if (o.onStepEnter) {
               var was = w.slots && w.slots[data.id];
               if (was && was.stop) was.stop();
-              var sl = (w.slots = w.slots || {})[data.id] = { fns: [], reserve: data.reserve };
-              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { w.send({ type: "stepHeight", id: data.id, height: px }); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
+              var sl = (w.slots = w.slots || {})[data.id] = { fns: [], reserve: data.reserve || o.hostReserve, minHeight: data.minHeight, maxHeight: data.maxHeight }; // the field's own reserve wins over hostReserve
+              sl.info = { stepId: data.stepId, slot: data.slot, answers: data.answers || {}, complete: function (d) { w.completeStep(data.id, d); }, setHeight: function (px) { slotHeight(w, data.id, sl, px); }, ready: function () { w.send({ type: "stepReady", id: data.id }); }, completeAndNext: function (d) { w.completeStep(data.id, d); w.next(); }, onSlot: function (fn) { sl.fns.push(fn); } };
               hostStepFocus(w, sl, data.id);
               o.onStepEnter(data.id, sl.info);
             }
@@ -960,6 +1068,18 @@
             if (into) into.enter(data.edge === "last" ? "last" : "first");
             break;
           case "nav_bar": w.navBar = data; if (w.stick) w.stick(); break;
+          // theme.nav.sticky in a content-sized frame: same behaviour as stickyNav; "mobile" keeps the form's own 560px breakpoint
+          case "sticky_want":
+            if (w.noScroll && !w.unstick) { w.themeSticky = { breakpoint: data.nav === "always" ? 10000 : 560 }; w.unstick = stickyNav(w); }
+            break;
+          // settings.scrollOnStep: the form's top goes scrollOffset px below the top of this page, or onScrollRequest does it
+          case "scroll_request":
+            if (w.iframe && w.noScroll && typeof data.top === "number") {
+              var to = { top: Math.max(0, Math.round(w.iframe.getBoundingClientRect().top + (global.pageYOffset || 0) + data.top - (data.offset || 0))), offset: data.offset || 0, behavior: data.behavior === "instant" || (global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "instant" : "smooth" };
+              if (o.onScrollRequest) o.onScrollRequest(to);
+              else global.scrollTo({ top: to.top, behavior: to.behavior });
+            }
+            break;
           // the host_step slot moved or resized (window resize, rotation, setHeight): info.slot is updated and info.onSlot listeners run
           case "step_slot":
             var cur = w.slots && w.slots[data.id];
@@ -1131,14 +1251,24 @@
     w.iframe = f; w.t0 = Date.now(); w.frameScheme = "";
     w.settled = false; w.stepped = false; w.hold = 0;
     w.times = {}; w.loader = { state: "none" }; w.slots = {}; w.motionNone = false;
-    // not ready within loadTimeoutMs (default 3000) of being on screen: onError once so the page can fall back
+    // not ready within loadTimeoutMs (default 3000) of being on screen, or the frame fired error: onError and onLoadError once so the page can fall back
+    var failed = function (reason) {
+      if (w.ready || w.destroyed || w.iframe !== f || w.loadFailed) return;
+      w.loadFailed = true;
+      report(new Error("form did not load"), { slug: w.slug, kind: "load" });
+      (w.opts.onError || noop)({ code: "load_timeout", message: "The form did not load in time" });
+      var url = w.opts.baseUrl + "/f/" + encodeURIComponent(w.slug);
+      // fallbackLink: a plain link to the hosted form under the frame, removed if the frame turns up late
+      if (w.opts.fallbackLink && f.parentNode) {
+        w.fallback = h("a", { href: url, target: "_blank", rel: "noopener", "data-formflow-fallback": "" }, { display: "block", position: "relative", zIndex: "2", textAlign: "center", padding: "12px", minHeight: "44px" });
+        w.fallback.textContent = w.opts.fallbackLinkText || "Open the form";
+        f.parentNode.appendChild(w.fallback);
+      }
+      if (w.opts.onLoadError) try { w.opts.onLoadError({ reason: reason, url: url }); } catch (e) { hostThrew(w, e); }
+    };
+    f.addEventListener("error", function () { failed("frame_error"); });
     var arm = function () {
-      global.setTimeout(function () {
-        if (w.ready || w.destroyed || w.iframe !== f || w.loadFailed) return;
-        w.loadFailed = true;
-        report(new Error("form did not load"), { slug: w.slug, kind: "load" });
-        (w.opts.onError || noop)({ code: "load_timeout", message: "The form did not load in time" });
-      }, typeof w.opts.loadTimeoutMs === "number" ? w.opts.loadTimeoutMs : 3000);
+      global.setTimeout(function () { failed("timeout"); }, typeof w.opts.loadTimeoutMs === "number" ? w.opts.loadTimeoutMs : 3000);
     };
     if (typeof global.IntersectionObserver === "function") { var io = new global.IntersectionObserver(function (es) { if (es[0] && es[0].isIntersecting) { io.disconnect(); arm(); } }); io.observe(f); } else arm(); // a lazy frame below the fold has not started loading
     return f;
@@ -1254,7 +1384,18 @@
   }
 
   /* ---------- widgets ---------- */
+  // Deprecated createWidget options and their replacements. They keep working; each warns once per page.
+  var DEPRECATED = { passQueryParams: "transitiveSearchParams", lang: "locale" };
+  var warned = {};
+  function warnDeprecated(opts) {
+    Object.keys(DEPRECATED).forEach(function (k) {
+      if (!opts || opts[k] === undefined || warned[k]) return;
+      warned[k] = true;
+      if (global.console) console.warn('[FormFlow] option "' + k + '" is deprecated, use "' + DEPRECATED[k] + '". https://formize.net/docs/version-support');
+    });
+  }
   function normalize(opts) {
+    warnDeprecated(opts);
     var o = merge(defaults, opts || {});
     o.baseUrl = (o.baseUrl || defaults.baseUrl).replace(/\/$/, "");
     if (MODES.indexOf(o.mode) < 0) o.mode = "inline";
@@ -1267,6 +1408,7 @@
     if (!baseOrigin(o.baseUrl)) throw new Error("FormFlow: invalid baseUrl");
     if (o.theme === "inherit") { o._inherit = readInherit(el); if (!o.colorScheme && o._inherit.dark !== undefined) o.colorScheme = o._inherit.dark ? "dark" : "light"; }
     var w = makeWidget(slug, o);
+    w.host = el;
     var s = o.styles || {};
     var color = s.buttonColor || "#1d4ed8";
 
@@ -1304,10 +1446,13 @@
         if (s.height) return;
         global.clearTimeout(shrinkT);
         if (px >= (parseFloat(f.style.height) || 0)) f.style.height = px + "px";
-        else shrinkT = global.setTimeout(function () { f.style.height = px + "px"; }, 180);
+        else shrinkT = global.setTimeout(function () {
+          if (w.expected && parseFloat(f.style.height) === w.expected) settleShrink(w);
+          f.style.height = px + "px";
+        }, 180);
       };
-      var unstick = o.stickyNav && w.noScroll ? stickyNav(w) : noop;
-      w.destroy = function () { unstick(); global.clearTimeout(shrinkT); wrap.remove(); drop(w); };
+      w.unstick = o.stickyNav && w.noScroll ? stickyNav(w) : null;
+      w.destroy = function () { if (w.unstick) w.unstick(); global.clearTimeout(shrinkT); wrap.remove(); drop(w); };
       return w;
     }
     var cleanups = [];
@@ -1412,7 +1557,7 @@
     return function () { fired = true; offs.forEach(function (f) { f(); }); };
   }
 
-  function drop(w) { var i = widgets.indexOf(w); if (i >= 0) widgets.splice(i, 1); }
+  function drop(w) { if (w.streamOff) w.streamOff(); var i = widgets.indexOf(w); if (i >= 0) widgets.splice(i, 1); }
 
   function open(slug, opts) {
     var o = merge({ mode: "modal" }, opts || {});
@@ -1465,8 +1610,11 @@
     if (g("key-hints") === "false") o.keyHints = false;
     if (g("reserve-height") === "false") o.reserveHeight = false;
     if (g("start-at")) o.startAt = g("start-at");
+    if (g("channel")) o.channel = g("channel");
     if (g("load-timeout-ms")) o.loadTimeoutMs = Number(g("load-timeout-ms"));
     if (g("load-error-ui") === "true") o.loadErrorUi = true;
+    if (g("fallback-link") === "true") o.fallbackLink = true;
+    if (g("nonce")) o.nonce = g("nonce");
     if (g("loader-color")) o.loaderColor = g("loader-color");
     if (g("auto-height") === "false") o.autoResize = false;
     if (g("side")) o.styles = { side: g("side") };

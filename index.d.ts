@@ -1,4 +1,4 @@
-/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.20; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
+/** Type declarations for public/embed.js (the hand-written SDK, version 2.7.21; also published at /embed.d.ts). v1 options and the postMessage protocol are unchanged. */
 /** onBeforeSubmit result: go on, or refuse with field errors and/or a notice above the submit button (optional https link). */
 export type BeforeSubmitVerdict = { ok: true; /** pick one of the form's endings by id, and/or replace its wording (plain text) and button (https link) */ ending?: HostEnding } | { errors: Record<string, string>; message?: string; action?: { label: string; href: string } };
 /** The ending the respondent sees, chosen by the host: `id` of one of the form's endings, with an optional `title`, `text` and a `link` (https only) laid over it. */
@@ -72,7 +72,9 @@ export type EmbedDiagnostics = {
 };
 export type EmbedOptions = {
   /** Inline auto-height embeds: keep the form's Next/Back row at the bottom of the screen while the frame's own bottom is below it. bottomOffset px above the viewport bottom (plus the safe-area inset); applies at window widths up to breakpoint (default 640). */
-  stickyNav?: boolean | { bottomOffset?: number; breakpoint?: number };
+  stickyNav?: boolean | { bottomOffset?: number; breakpoint?: number; safeArea?: boolean };
+  /** settings.scrollOnStep: called instead of scrolling; `top` is the page scrollY that would have been used. */
+  onScrollRequest?: (request: { top: number; offset: number; behavior: "smooth" | "instant" }) => void;
   /** With stickyNav: offset = px the row is lifted (0 = in place), visible = whether it is on screen. */
   onStickyNav?: (state: { offset: number; visible: boolean }) => void;
   /** Draw your own Back and Next (with settings.hideNav): call widget.next() and widget.back(). */
@@ -132,6 +134,15 @@ export type EmbedOptions = {
   expectedHeight?: number | { base?: number; mobile?: number } | { [minWidth: number]: number };
   /** Store the settled height of the first screen per form and breakpoint in this page's localStorage and reserve it on the next visit (it wins over expectedHeight). Default false. */
   rememberHeight?: boolean;
+  /** Duration in ms (0-2000, default 300) of the first shrink away from the reserved height. Setting this or heightSettleEasing opts in; default is the normal height transition. Off under reduced motion and theme.motion "none". */
+  heightSettleMs?: number;
+  heightSettleEasing?: "ease" | "linear" | "ease-in" | "ease-out" | "ease-in-out";
+  /** Fires once, when the first screen has its final layout: `from` the reserved height (equal to `to` when nothing was reserved), `to` the frame height, both px. */
+  onHeightSettled?: (data: { from: number; to: number }) => void;
+  /** "content": every host_step that sets no `reserve` follows the element you pass to info.setContent(el). Default: the field's own setting ("fixed"). */
+  hostReserve?: "fixed" | "content";
+  /** info.setHeight or a followed element asked for a height outside 40-6000px or the field's minHeight / maxHeight. */
+  onHostHeightClamped?: (data: { id: string; stepId: string; asked: number; applied: number }) => void;
   /** Set false to skip the theme-matched loading skeleton. */
   placeholder?: boolean;
   /** Hide the form header/hero band. */
@@ -163,6 +174,10 @@ export type EmbedOptions = {
     radius?: number | Partial<Record<LoaderBlock["type"] | "sections" | "default", number>>;
     /** Colour of the bars, lines and card outlines (any CSS colour). Wins over loaderColor. */
     barColor?: string;
+    /** CSS (camelCase keys, e.g. { borderRadius: "4px", height: "10px" }) laid over every loader bar, including skeleton lines. */
+    barStyle?: Partial<CSSStyleDeclaration>;
+    /** CSS laid over every loader card (`cards` blocks with outline or lines): padding, border, borderRadius, boxShadow, background, ... */
+    cardStyle?: Partial<CSSStyleDeclaration>;
     /** Space between blocks and cards in px; "scale" derives it from the form's theme.scale.space. Default 16 between blocks, 12 between cards. */
     gap?: number | "scale";
     /** How the loader gives way to the form. "instant" (default): removed once the form's first section has painted. "crossfade": the form fades in under the loader over fadeMs, then the loader is removed (a see-through loader is removed first). "fade-out": the loader fades out over the visible form (the behaviour up to 2.7.19). */
@@ -179,6 +194,8 @@ export type EmbedOptions = {
     timeoutMs?: number;
     timeoutText?: string;
     retryLabel?: string;
+    /** Loader text (loaderHtml, timeoutText, Retry) uses your container's computed font-family, applied once the page's fonts are loaded (waits 300ms at most). Bars paint at once. Default false. */
+    waitForFonts?: boolean;
   };
   /** Your own HTML for the loading state, used instead of the bars. It is inserted as-is on your page, so only pass markup you wrote. */
   loaderHtml?: string;
@@ -203,12 +220,22 @@ export type EmbedOptions = {
   returnUrl?: string;
   /** From `POST /api/v1/forms/{id}/preview-token` (your server, with an API key): the frame opens the form's current draft instead of the published version. Nothing is stored or counted: a submit shows the ending and saves nothing. */
   previewToken?: string;
+  /** "staging": open the form's staging copy (PUT /api/v1/forms/{id}/channels/staging). Needs previewToken or a page in settings.stagingOrigins, otherwise the live form shows. Nothing is stored. Script attribute: data-channel. */
+  channel?: "staging";
   /** Only with previewToken: hold loading states and fail callbacks so they can be seen. `slow` delays those phases by `delayMs` (default 2000, at most 15000). `state: "error"` fails the slowed phases, or choices, validate and finalize when `slow` is empty. `state: "error:<stage>"` fails one stage and shows its error on load; "error:load" leaves the frame unanswered. */
-  preview?: { slow?: ("choices" | "step" | "validate" | "finalize")[]; delayMs?: number; state?: "error" | "error:load" | "error:choices" | "error:step" | "error:validate" | "error:finalize" };
+  preview?: { slow?: ("choices" | "step" | "validate" | "finalize")[]; delayMs?: number; state?: "error" | "error:load" | "error:choices" | "error:step" | "error:validate" | "error:finalize"; /** Open on this section id (or "review"), whatever its conditions say. */ step?: string; /** Replies used instead of calling your host: choices by field id, step by section id, validate by field id, finalize. */ fixtures?: { choices?: Record<string, { id: string; label: string; [k: string]: unknown }[]>; step?: Record<string, { ok: boolean; [k: string]: unknown }>; validate?: Record<string, { ok: boolean; [k: string]: unknown }>; finalize?: { ok: boolean; [k: string]: unknown } }; /** HTML stand-ins (sandboxed, no scripts, at most 20000 characters) by host_step field id or hostLayout section id. */ hostHtml?: Record<string, string> };
+  /** CSP nonce put on the <style> element embed.js injects. Default: the script tag's own nonce. Script attribute: data-nonce. */
+  nonce?: string;
+  /** When the frame fails to load, add a link to the hosted form (/f/<slug>) under it. Default false. Script attribute: data-fallback-link="true". */
+  fallbackLink?: boolean;
+  /** Text of that link. Default "Open the form". */
+  fallbackLinkText?: string;
+  /** The frame did not load: it fired `error`, or did not become ready within loadTimeoutMs (default 3000). Fires once per widget; `url` is the hosted form. */
+  onLoadError?: (e: { reason: "timeout" | "frame_error"; url: string }) => void;
   /** A signed edit token from your server (POST /api/v1/submissions/{id}/edit-link, `token`; the form needs settings.respondentEdit). The form opens with that response's answers and a submit updates the same response (kept in its edit history, submission.edited fires). Needs the page in embedOrigins to be told the result. Hosted form: /f/<slug>?edit=<token>. */
   editToken?: string;
   /** Extra plain-text rows on the review step (settings.reviewBeforeSubmit), under the answers. Same as widget.setReviewRows. Needs the page in embedOrigins. */
-  reviewRows?: { label: string; value: string }[];
+  reviewRows?: { label: string; value: string; section?: string; order?: number; changeSectionId?: string }[];
   /** Payment forms: where checkout opens. "top" (default) navigates this page; "tab" opens a new tab. The provider sends the visitor back to `returnUrl` (default: this page, which must be in embedOrigins) with ?payment=&submission=&pt=; the widget then reopens on the payment result and calls onPayment. */
   checkout?: "top" | "tab";
   /** The visitor came back from the payment provider (status "success" only means they returned; the payment is confirmed server-side). */
@@ -325,7 +352,11 @@ export type EmbedOptions = {
   /** value is the stored answer: a choice field gives the choice id (its `value` when set) as a string, a multi-select gives string[]; text and number fields give a string or number; an allowOther entry is the typed text. No value for sensitive, file_upload and signature fields. */
   onAnswer?: (data: { fieldId: string; type: string; value?: unknown }) => void;
   /** Every event the form records (view, start, field_view, field_answer, field_error, section_complete, complete, ...) as it happens, for your own analytics: `{ type, at, fieldId?, sectionId?, item? }`. Ids and times only, never answer values (use onAnswer). Not gated by the statistics consent (it goes to your own page), but, like onAnswer, only when this page's origin is in the form's embedOrigins. The first `view` fires before the host is listening: use onReady. */
-  onEvent?: (e: { type: string; at: number; fieldId?: string; sectionId?: string; item?: string }) => void;
+  onEvent?: (e: { type: string; at: number; fieldId?: string; sectionId?: string; item?: string; /** eventStream only: same as type */ name?: string; /** eventStream only: ms since createWidget */ t?: number; /** eventStream only */ stepId?: string | null; value?: unknown }) => void;
+  /** Turns onEvent into one stream of EmbedStreamEvent: field focus / blur / change / validation_error, step_enter / step_leave / step_complete, retry, abandon (page hidden before submit, with the last step) and scroll_depth (25/50/75/100 of the frame, per step). Field events and values need this page in the form's embedOrigins. `redact`: "value" removes values, "url" replaces values holding a web address with "[url]". Default off: onEvent stays as before. */
+  eventStream?: boolean | { redact?: ("value" | "url")[] };
+  /** Echoed back as ?state= on the redirect of an ending with redirectState. */
+  state?: string;
   /** The visitor is in a test's holdout, so no form is shown. Default: the embed is removed (inline) or closed (overlays). */
   onHoldout?: (data: { experimentId: string; redirectUrl?: string }) => void;
   /** The ending redirects after its delay (ending.redirectDelaySec). Default: the host page navigates to the address. */
@@ -350,6 +381,8 @@ export type EmbedOptions = {
   onSectionLeave?: (data: { sectionId: string; index: number }) => void;
   /** A server- or url-sourced choice list is being fetched / has settled (`count` = options now shown; a failed fetch keeps the earlier ones). */
   onChoicesLoading?: (data: { fieldId: string }) => void;
+  /** A date picker (allowedDays, daysSource or timezone) drew a month: called once per day of it. Notification only; badges and notes come from your daysSource reply. */
+  onDayRendered?: (day: { date: string; disabled?: boolean; badge?: string; note?: string }, info: { fieldId: string }) => void;
   onChoicesLoaded?: (data: { fieldId: string; count: number } & EmbedTiming) => void;
   /** A validateUrl field check started / finished. */
   onValidateStart?: (data: { fieldId: string }) => void;
@@ -375,6 +408,11 @@ export type EmbedSettingsPatch = {
   pending?: { label?: string; spinner?: boolean };
   enterKey?: "next" | "submit" | "newline" | "none";
   focusOnStepEnter?: "title" | "first-field" | "none" | "host";
+  focusOnStep?: "heading" | "first-field" | "none";
+  scrollOnStep?: "frame-top" | "none";
+  scrollOffset?: number;
+  scrollBehavior?: "smooth" | "instant";
+  errorPlacement?: "button" | "top";
   liveRegion?: "polite" | "assertive" | "off";
   dir?: "auto" | "ltr" | "rtl";
   hideNav?: boolean;
@@ -414,7 +452,7 @@ export type EmbedWidget = {
   /** Fill answers in place, no reload. Keys are field ids (or field labels); choice values are choice ids; tags, list, repeating_group rows and host-stored files take the same arrays as `prefill`. Needs the page in embedOrigins. */
   setValues(values: Record<string, unknown>): void;
   /** Set the extra rows on the review step ([{ label, value }], plain text; [] clears). Needs the page in embedOrigins. */
-  setReviewRows(rows: { label: string; value: string }[]): void;
+  setReviewRows(rows: { label: string; value: string; section?: string; order?: number; changeSectionId?: string }[]): void;
   /** Like setValues, and resolves once the form has applied the answers (for automation; gives up waiting after 3 s). */
   fill(values: Record<string, unknown>): Promise<void>;
   /**
@@ -438,7 +476,7 @@ export type EmbedWidget = {
 };
 export interface FormFlowGlobal {
   /** The running embed.js version; the same number is in /embed/<version>.js, the address that never changes (immutable cache). /embed.js is the newest build, cached 5 minutes. */
-  version: "2.7.20";
+  version: "2.7.21";
   /** Statistics consent. Forwarded events are held until a grant; a decline drops them. */
   setConsent(c: boolean | { statistics: boolean }): void;
   init(opts?: { baseUrl?: string; workspace?: string; widget?: EmbedOptions }): void;
