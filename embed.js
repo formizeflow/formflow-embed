@@ -1,7 +1,7 @@
-/*! FormFlow embed SDK v2.7.21 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
+/*! FormFlow embed SDK v2.7.22 | hand-written ES2017 IIFE; keep in sync with src/sdk/embed/types.d.ts and README.md */
 (function (global) {
   "use strict";
-  var VERSION = "2.7.21";
+  var VERSION = "2.7.22";
   var doc = global.document;
   if (!doc || (global.FormFlow && global.FormFlow.version === VERSION)) return;
 
@@ -315,7 +315,8 @@
     };
     // the frame never became ready: a message and a Retry button that reloads it
     var fail = function () {
-      if (gone || w.ready || w.destroyed) return;
+      if ((gone && !w.painted) || w.ready || w.destroyed) return;
+      if (gone) { gone = false; w.painted = false; parent.appendChild(ph); if (w.iframe) w.iframe.style.opacity = "0"; } // drawn, but its script never ran
       global.clearTimeout(showT);
       w.loader.state = "error";
       var bg = ph.style.background;
@@ -339,7 +340,7 @@
         w.loader.state = "shown";
         [].forEach.call(ph.children, function (n) { n.style.visibility = ""; });
         ph.style.pointerEvents = "none"; ph.setAttribute("aria-hidden", "true");
-        w.ready = false; w.t0 = Date.now();
+        w.ready = false; w.painted = false; w.t0 = Date.now();
         var p = f.parentNode, next = f.nextSibling; p.removeChild(f); p.insertBefore(f, next); // re-inserting an iframe reloads it (re-setting a src with a #fragment would not)
         arm();
       });
@@ -950,7 +951,14 @@
         var data = d.data || {};
         switch (d.type) {
           case "look": w.live = data; if (data.theme && data.theme.motion !== undefined && w.noScroll && w.iframe) heightMotion(w, merge(themeCache[w.origin + "/" + w.slug], data.theme)); break;
-          case "first_paint": mark(w, "firstPaint"); break;
+          // the server's HTML is drawn, its script still loading: show it now (the frame keeps early taps and typing and applies them once it runs)
+          case "painted":
+            if (w.ready || w.painted || (o.loader && o.loader.until === "ready")) break;
+            w.painted = true; mark(w, "firstPaint");
+            if (typeof data.height === "number") w.handleRaw({ type: "resize", data: data });
+            if (w.hidePlaceholder) w.hidePlaceholder();
+            break;
+          case "first_paint": if (!w.painted) mark(w, "firstPaint"); break;
           case "host_ready": mark(w, "hostReady"); break;
           case "interactive": mark(w, "interactive"); break;
           case "diagnosticsResult":
@@ -1249,7 +1257,7 @@
       allow: "geolocation; camera; clipboard-write" + extraAllow(w.opts), referrerpolicy: "strict-origin-when-cross-origin",
     }, { border: "0", width: "100%", display: "block", background: "transparent", colorScheme: schemeValue(w.opts.colorScheme) });
     w.iframe = f; w.t0 = Date.now(); w.frameScheme = "";
-    w.settled = false; w.stepped = false; w.hold = 0;
+    w.settled = false; w.stepped = false; w.painted = false; w.hold = 0;
     w.times = {}; w.loader = { state: "none" }; w.slots = {}; w.motionNone = false;
     // not ready within loadTimeoutMs (default 3000) of being on screen, or the frame fired error: onError and onLoadError once so the page can fall back
     var failed = function (reason) {
